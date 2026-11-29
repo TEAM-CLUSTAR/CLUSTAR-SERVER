@@ -1,10 +1,12 @@
 package org.project.domain.memo.service;
 
+import org.project.domain.ai.dto.MemoAiOptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.mockito.ArgumentCaptor;
@@ -1674,22 +1676,30 @@ class MemoServiceImplTest {
             return memo;
         }
 
-        @Test
-        @DisplayName("AI 메모 저장 시 원본의 ID·제목을 요청 순서대로 함께 저장한다")
-        void createAiMemo_savesSourceSnapshotsInRequestOrder() {
+        @ParameterizedTest
+        @CsvSource({"SUMMARY,요약", "STRUCTURE,구조화", "MERGE,정리", "DEFAULT,정리"})
+        @DisplayName("AI 메모 저장 시 기능별 표시 태그와 요청 순서대로 원본을 보존한다")
+        void createAiMemo_savesOptionAndSourceSnapshots(MemoAiOptions option, String expectedName) {
             User user = User.builder().id(userId).build();
             given(userRepository.findById(userId)).willReturn(Optional.of(user));
             given(memoRepository.findByIdInWithTagsAndNotDeleted(userId, List.of(2L, 1L)))
                     .willReturn(List.of(memoWithId(1L, "원본1", user), memoWithId(2L, "원본2", user)));
             given(memoRepository.save(any(Memo.class))).willAnswer(inv -> inv.getArgument(0));
 
-            memoService.createAiMemo(userId, new MemoAiCreateRequest("AI 메모", "본문", List.of(2L, 1L, 2L)));
+            memoService.createAiMemo(userId, new MemoAiCreateRequest("AI 메모", "본문", List.of(2L, 1L, 2L), option));
 
             ArgumentCaptor<Memo> captor = ArgumentCaptor.forClass(Memo.class);
             verify(memoRepository).save(captor.capture());
             assertThat(captor.getValue().getSourceSnapshots()).containsExactly(
                     new SourceMemoSnapshot(2L, "원본2"), new SourceMemoSnapshot(1L, "원본1"));
             assertThat(captor.getValue().getSource()).isEqualTo("[2, 1]");
+            assertThat(MemoListDashboardResponse.TagResponse.forMemo(captor.getValue())).singleElement()
+                    .satisfies(tag -> {
+                        assertThat(tag.name()).isEqualTo(expectedName);
+                        assertThat(tag.color()).isEqualTo("grey");
+                        assertThat(tag.type().name()).isEqualTo("AI");
+                        assertThat(tag.tagId()).isNull();
+                    });
         }
 
         @Test
@@ -1699,7 +1709,7 @@ class MemoServiceImplTest {
             Memo aiMemo = Memo.createAiMemo("AI 메모", "본문", user, List.of(
                     new SourceMemoSnapshot(1L, "원본1 (생성 당시)"),
                     new SourceMemoSnapshot(2L, "원본2"),
-                    new SourceMemoSnapshot(3L, "원본3 (영구 삭제됨)")));
+                    new SourceMemoSnapshot(3L, "원본3 (영구 삭제됨)")), null);
             ReflectionTestUtils.setField(aiMemo, "id", memoId);
 
             Memo active = memoWithId(1L, "원본1 (제목 수정)", user);
@@ -1732,6 +1742,8 @@ class MemoServiceImplTest {
 
             MemoDetailResponse response = memoService.getOneMemoDetail(userId, memoId);
 
+            assertThat(response.tagList()).extracting(MemoListDashboardResponse.TagResponse::name)
+                    .containsExactly("AI 결과물");
             assertThat(response.sourceMemos()).containsExactly(
                     new MemoDetailResponse.SourceMemoInfo(5L, "원본5", MemoDetailResponse.SourceMemoStatus.ACTIVE),
                     new MemoDetailResponse.SourceMemoInfo(6L, null, MemoDetailResponse.SourceMemoStatus.DELETED));
@@ -1764,7 +1776,7 @@ class MemoServiceImplTest {
             given(memoRepository.countTrashedByIdInAndUserId(userId, List.of(1L, 2L))).willReturn(1L);
 
             assertThatThrownBy(() -> memoService.createAiMemo(userId,
-                    new MemoAiCreateRequest("AI 메모", "본문", List.of(1L, 2L))))
+                    new MemoAiCreateRequest("AI 메모", "본문", List.of(1L, 2L), null)))
                     .isInstanceOf(MemoException.class)
                     .hasFieldOrPropertyWithValue("errorCode", MemoErrorCode.SOURCE_MEMO_IN_TRASH);
             verify(memoRepository, never()).save(any());
@@ -1779,7 +1791,7 @@ class MemoServiceImplTest {
             given(memoRepository.countTrashedByIdInAndUserId(userId, List.of(1L, 2L))).willReturn(0L);
 
             assertThatThrownBy(() -> memoService.createAiMemo(userId,
-                    new MemoAiCreateRequest("AI 메모", "본문", List.of(1L, 2L))))
+                    new MemoAiCreateRequest("AI 메모", "본문", List.of(1L, 2L), null)))
                     .isInstanceOf(MemoException.class)
                     .hasFieldOrPropertyWithValue("errorCode", MemoErrorCode.SOURCE_MEMO_NOT_FOUND);
             verify(memoRepository, never()).save(any());

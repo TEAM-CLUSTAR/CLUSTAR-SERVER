@@ -1,5 +1,6 @@
 package org.project.domain.memo.entity;
 
+import org.project.domain.ai.dto.MemoAiOptions;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.DynamicUpdate;
@@ -46,6 +47,10 @@ public class Memo extends BaseEntity {
     @Column(name = "is_new", nullable = false)
     @Builder.Default
     private Boolean isNew = false;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ai_option", length = 20)
+    private MemoAiOptions aiOption;
 
     @Column(name = "source")
     private String source;
@@ -103,12 +108,13 @@ public class Memo extends BaseEntity {
     }
 
     // RAG/AI로 생성된 메모 생성. sources = 참고한 원본(요청 순서)의 ID·제목
-    public static Memo createAiMemo(String title, String content, User user, List<SourceMemoSnapshot> sources) {
+    public static Memo createAiMemo(String title, String content, User user, List<SourceMemoSnapshot> sources, MemoAiOptions option) {
         Memo memo = Memo.builder()
                 .title(title)
                 .content(content)
                 .user(user)
                 .isAiGenerated(true)
+                .aiOption(option)
                 .isNew(true)
                 .source(formatSource(sources.stream().map(SourceMemoSnapshot::memoId).toList()))
                 .sourceSnapshots(new ArrayList<>(sources))

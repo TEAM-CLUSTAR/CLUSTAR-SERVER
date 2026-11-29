@@ -436,7 +436,8 @@ public class MemoServiceImpl implements MemoService {
                 request.title(),
                 request.content(),
                 user,
-                sources
+                sources,
+                request.option()
         );
 
         syncTags(memo, resolveCommonTagNames(sourceMemos), user);

@@ -30,6 +30,8 @@ import org.springframework.security.test.context.support.WithSecurityContext;
 import org.springframework.security.test.context.support.WithSecurityContextFactory;
 import org.springframework.test.web.servlet.MockMvc;
 
+import org.project.domain.tag.dto.response.TagType;
+
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.time.LocalDateTime;
@@ -828,8 +830,8 @@ class MemoControllerTest {
                             updatedAt,
                             null,
                             List.of(
-                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky"),
-                                    new MemoListDashboardResponse.TagResponse(2L, "교양", "green")
+                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky", TagType.NORMAL),
+                                    new MemoListDashboardResponse.TagResponse(2L, "교양", "green", TagType.NORMAL)
                             )
                     );
 
@@ -909,7 +911,7 @@ class MemoControllerTest {
                             true,
                             LocalDateTime.now(),
                             List.of(
-                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky")
+                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky", TagType.NORMAL)
                             )
                     );
 
@@ -1078,9 +1080,9 @@ class MemoControllerTest {
                     List.of(image1, image2),
                     List.of(file),
                     List.of(
-                            new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky"),
-                            new MemoListDashboardResponse.TagResponse(2L, "교양", "green"),
-                            new MemoListDashboardResponse.TagResponse(3L, "레퍼런스", "violet")
+                            new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky", TagType.NORMAL),
+                            new MemoListDashboardResponse.TagResponse(2L, "교양", "green", TagType.NORMAL),
+                            new MemoListDashboardResponse.TagResponse(3L, "레퍼런스", "violet", TagType.NORMAL)
                     ),
                     LocalDateTime.of(2026, 1, 16, 10, 30),
                     LocalDateTime.of(2026, 1, 16, 11, 30),
@@ -1138,7 +1140,7 @@ class MemoControllerTest {
                     "사용자가 직접 작성한 메모입니다.",
                     List.of(),
                     List.of(),
-                    List.of(new MemoListDashboardResponse.TagResponse(1L, "개인", "magenta")),
+                    List.of(new MemoListDashboardResponse.TagResponse(1L, "개인", "magenta", TagType.NORMAL)),
                     LocalDateTime.of(2026, 1, 16, 12, 0),
                     LocalDateTime.of(2026, 1, 16, 12, 30),
                     false,  // AI 생성 아님
@@ -1179,7 +1181,7 @@ class MemoControllerTest {
                     "이미지나 파일 없이 텍스트만 있습니다.",
                     List.of(),  // 이미지 없음
                     List.of(),  // 파일 없음
-                    List.of(new MemoListDashboardResponse.TagResponse(1L, "메모", "rose")),
+                    List.of(new MemoListDashboardResponse.TagResponse(1L, "메모", "rose", TagType.NORMAL)),
                     LocalDateTime.of(2026, 1, 16, 13, 0),
                     LocalDateTime.of(2026, 1, 16, 13, 30),
                     false,

@@ -17,11 +17,12 @@ public record TagListResponse(
         );
     }
 
-    @Schema(requiredProperties = {"tagId", "name", "color", "parentId"})
+    @Schema(requiredProperties = {"tagId", "name", "color", "type", "parentId"})
     public record TagResponse(
             Long tagId,
             String name,
             String color,
+            TagType type,
             @Schema(nullable = true)
             Long parentId
     ) {
@@ -30,6 +31,7 @@ public record TagListResponse(
                     tag.getId(),
                     tag.getName(),
                     tag.getColor(),
+                    TagType.NORMAL,
                     tag.getParent() == null ? null : tag.getParent().getId()
             );
         }
