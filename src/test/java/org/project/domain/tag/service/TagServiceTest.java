@@ -53,6 +53,15 @@ class TagServiceTest {
     private UserRepository userRepository;
 
     @Test
+    void legacyPaletteMapsToTenDistinctRedesignColors() {
+        assertThat(List.of("light-blue", "purple", "cyan", "red", "orange", "yellow",
+                "blue", "green", "magenta", "pink").stream()
+                .map(color -> Tag.create("기존 태그", null, color).getColor()))
+                .containsExactlyInAnyOrder("rose", "orange", "amber", "lime", "green",
+                        "teal", "cyan", "sky", "violet", "magenta");
+    }
+
+    @Test
     @DisplayName("부모 태그 목록을 조회한다")
     void getParentTags_success() {
         // given

@@ -828,7 +828,7 @@ class MemoControllerTest {
                             updatedAt,
                             null,
                             List.of(
-                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "light-blue"),
+                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky"),
                                     new MemoListDashboardResponse.TagResponse(2L, "교양", "green")
                             )
                     );
@@ -877,7 +877,7 @@ class MemoControllerTest {
                     .andExpect(jsonPath("$.data.memos[0].tagList.length()").value(2))
                     .andExpect(jsonPath("$.data.memos[0].tagList[0].tagId").value(1L))
                     .andExpect(jsonPath("$.data.memos[0].tagList[0].name").value("SOPT"))
-                    .andExpect(jsonPath("$.data.memos[0].tagList[0].color").value("light-blue"))
+                    .andExpect(jsonPath("$.data.memos[0].tagList[0].color").value("sky"))
                     .andExpect(jsonPath("$.data.memos[0].tagList[1].tagId").value(2L))
                     .andExpect(jsonPath("$.data.memos[0].tagList[1].name").value("교양"))
                     .andExpect(jsonPath("$.data.memos[0].tagList[1].color").value("green"))
@@ -909,7 +909,7 @@ class MemoControllerTest {
                             true,
                             LocalDateTime.now(),
                             List.of(
-                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "light-blue")
+                                    new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky")
                             )
                     );
 
@@ -933,7 +933,7 @@ class MemoControllerTest {
                     .andExpect(jsonPath("$.data.memos.length()").value(1))
                     .andExpect(jsonPath("$.data.memos[0].tagList[0].tagId").value(1L))
                     .andExpect(jsonPath("$.data.memos[0].tagList[0].name").value("SOPT"))
-                    .andExpect(jsonPath("$.data.memos[0].tagList[0].color").value("light-blue"));
+                    .andExpect(jsonPath("$.data.memos[0].tagList[0].color").value("sky"));
 
             verify(memoService, times(1))
                     .getMemosWithMedia(eq(userId), eq(tagIds), eq(null), eq(null), eq(20));
@@ -1078,9 +1078,9 @@ class MemoControllerTest {
                     List.of(image1, image2),
                     List.of(file),
                     List.of(
-                            new MemoListDashboardResponse.TagResponse(1L, "SOPT", "light-blue"),
+                            new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky"),
                             new MemoListDashboardResponse.TagResponse(2L, "교양", "green"),
-                            new MemoListDashboardResponse.TagResponse(3L, "레퍼런스", "purple")
+                            new MemoListDashboardResponse.TagResponse(3L, "레퍼런스", "violet")
                     ),
                     LocalDateTime.of(2026, 1, 16, 10, 30),
                     LocalDateTime.of(2026, 1, 16, 11, 30),
@@ -1114,7 +1114,7 @@ class MemoControllerTest {
                     .andExpect(jsonPath("$.data.tagList.length()").value(3))
                     .andExpect(jsonPath("$.data.tagList[0].tagId").value(1L))
                     .andExpect(jsonPath("$.data.tagList[0].name").value("SOPT"))
-                    .andExpect(jsonPath("$.data.tagList[0].color").value("light-blue"))
+                    .andExpect(jsonPath("$.data.tagList[0].color").value("sky"))
                     .andExpect(jsonPath("$.data.updatedAt").value("2026-01-16T11:30:00"))
                     .andExpect(jsonPath("$.data.isAiGenerated").value(false))
                     .andExpect(jsonPath("$.data.sourceMemoTitleList").isArray())
@@ -1179,7 +1179,7 @@ class MemoControllerTest {
                     "이미지나 파일 없이 텍스트만 있습니다.",
                     List.of(),  // 이미지 없음
                     List.of(),  // 파일 없음
-                    List.of(new MemoListDashboardResponse.TagResponse(1L, "메모", "pink")),
+                    List.of(new MemoListDashboardResponse.TagResponse(1L, "메모", "rose")),
                     LocalDateTime.of(2026, 1, 16, 13, 0),
                     LocalDateTime.of(2026, 1, 16, 13, 30),
                     false,
@@ -1201,7 +1201,7 @@ class MemoControllerTest {
                     .andExpect(jsonPath("$.data.files.length()").value(0))
                     .andExpect(jsonPath("$.data.tagList[0].tagId").value(1L))
                     .andExpect(jsonPath("$.data.tagList[0].name").value("메모"))
-                    .andExpect(jsonPath("$.data.tagList[0].color").value("pink"));
+                    .andExpect(jsonPath("$.data.tagList[0].color").value("rose"));
 
             verify(memoService, times(1))
                     .getOneMemoDetail(eq(userId), eq(memoId));
