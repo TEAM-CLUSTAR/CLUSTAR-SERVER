@@ -2,7 +2,6 @@ package org.project.domain.memo.dto.response;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.project.domain.memo.entity.Memo;
-import org.project.domain.memo.entity.MemoTag;
 import org.project.global.util.MemoContentUtils;
 
 import java.util.List;
@@ -30,10 +29,7 @@ public record MemoStructureResponse(
                 memo.getId(),
                 memo.getTitle(),
                 MemoContentUtils.truncateForDashboard(content),
-                memo.getMemoTags().stream()
-                        .map(MemoTag::getTag)
-                        .map(MemoListDashboardResponse.TagResponse::from)
-                        .toList()
+                MemoListDashboardResponse.TagResponse.forMemo(memo)
         );
     }
 }

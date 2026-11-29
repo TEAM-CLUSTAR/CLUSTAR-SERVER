@@ -2,7 +2,6 @@ package org.project.domain.memo.dto.response;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.project.domain.memo.entity.Memo;
-import org.project.domain.memo.entity.MemoTag;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -121,10 +120,7 @@ public record MemoDetailResponse(
                 memo.getContent(),
                 images,
                 files,
-                memo.getMemoTags().stream()
-                        .map(MemoTag::getTag)
-                        .map(MemoListDashboardResponse.TagResponse::from)
-                        .toList(),
+                MemoListDashboardResponse.TagResponse.forMemo(memo),
                 memo.getCreatedAt(),
                 memo.getUpdatedAt(),
                 memo.getIsAiGenerated(),

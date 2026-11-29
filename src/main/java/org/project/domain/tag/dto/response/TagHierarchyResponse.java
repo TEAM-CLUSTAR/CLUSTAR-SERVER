@@ -23,11 +23,12 @@ public record TagHierarchyResponse(
         );
     }
 
-    @Schema(requiredProperties = {"tagId", "name", "color", "parentId", "childTags"})
+    @Schema(requiredProperties = {"tagId", "name", "color", "type", "parentId", "childTags"})
     public record TagTreeResponse(
             Long tagId,
             String name,
             String color,
+            TagType type,
             @Schema(nullable = true)
             Long parentId,
             List<TagTreeResponse> childTags
@@ -37,12 +38,14 @@ public record TagHierarchyResponse(
                     tag.getId(),
                     tag.getName(),
                     tag.getColor(),
+                    TagType.NORMAL,
                     tag.getParent() == null ? null : tag.getParent().getId(),
                     childTags.stream()
                             .map(child -> new TagTreeResponse(
                                     child.getId(),
                                     child.getName(),
                                     child.getColor(),
+                                    TagType.NORMAL,
                                     child.getParent() == null ? null : child.getParent().getId(),
                                     List.of()
                             ))

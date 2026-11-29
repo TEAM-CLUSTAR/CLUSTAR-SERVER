@@ -1,12 +1,13 @@
 package org.project.domain.memo.dto.response;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.project.domain.tag.dto.response.TagType;
 import org.project.domain.tag.entity.Tag;
 import org.project.domain.memo.entity.Memo;
-import org.project.domain.memo.entity.MemoTag;
 import org.project.global.util.MemoContentUtils;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 @Schema(requiredProperties = {"totalCount", "memos"})
@@ -92,10 +93,7 @@ public record MemoListDashboardResponse(
                     memo.getCreatedAt(),
                     memo.getUpdatedAt(),
                     memo.getLastViewedAt(),
-                    memo.getMemoTags().stream()
-                            .map(MemoTag::getTag)
-                            .map(TagResponse::from)
-                            .toList()
+                    TagResponse.forMemo(memo)
             );
         }
     }
@@ -103,18 +101,35 @@ public record MemoListDashboardResponse(
     /**
      * 태그 응답
      */
-    @Schema(requiredProperties = {"tagId", "name", "color"})
+    @Schema(requiredProperties = {"tagId", "name", "color", "type"})
     public record TagResponse(
+            @Schema(nullable = true, description = "일반 태그 ID. AI 표시 태그는 null입니다.")
             Long tagId,
             String name,
-            String color
+            String color,
+            TagType type
     ) {
+
+        public static List<TagResponse> forMemo(Memo memo) {
+            List<TagResponse> tags = new ArrayList<>();
+            if (Boolean.TRUE.equals(memo.getIsAiGenerated())) {
+                String name = memo.getAiOption() == null ? "AI 결과물" : switch (memo.getAiOption()) {
+                    case SUMMARY -> "요약";
+                    case STRUCTURE -> "구조화";
+                    case MERGE, DEFAULT -> "정리";
+                };
+                tags.add(new TagResponse(null, name, "grey", TagType.AI));
+            }
+            memo.getMemoTags().forEach(link -> tags.add(from(link.getTag())));
+            return tags;
+        }
 
         public static TagResponse from(Tag tag) {
             return new TagResponse(
                     tag.getId(),
                     tag.getName(),
-                    tag.getColor()
+                    tag.getColor(),
+                    TagType.NORMAL
             );
         }
     }

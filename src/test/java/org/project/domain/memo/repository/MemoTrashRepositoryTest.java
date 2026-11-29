@@ -239,7 +239,7 @@ class MemoTrashRepositoryTest {
     void sourceSnapshots_roundTrip() {
         Memo aiMemo = memoRepository.save(Memo.createAiMemo("AI 메모", "본문", user, List.of(
                 new SourceMemoSnapshot(3L, "원본 \"따옴표\", 쉼표"),
-                new SourceMemoSnapshot(1L, "원본1"))));
+                new SourceMemoSnapshot(1L, "원본1")), null));
         flushAndClear();
 
         Memo found = memoRepository.findById(aiMemo.getId()).orElseThrow();

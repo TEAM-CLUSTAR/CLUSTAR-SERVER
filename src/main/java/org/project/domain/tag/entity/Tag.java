@@ -73,6 +73,10 @@ public class Tag extends BaseEntity {
                 .build();
     }
 
+    public String getColor() {
+        return TagColorPalette.normalize(color);
+    }
+
     public void rename(String name) {
         this.name = name;
     }
