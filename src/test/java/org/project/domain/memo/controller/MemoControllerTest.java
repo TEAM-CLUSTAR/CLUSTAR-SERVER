@@ -1250,7 +1250,7 @@ class MemoControllerTest {
             MemoTrashListResponse response = MemoTrashListResponse.from(3L, List.of(
                     new MemoTrashListResponse.TrashMemoResponse(
                             100L, "제목", "본문", null, 1, 2, false,
-                            deletedAt.minusDays(1), deletedAt.minusDays(1), deletedAt, List.of())
+                            deletedAt.minusDays(1), deletedAt.minusDays(1), deletedAt, 7L, List.of())
             ));
             when(memoService.getTrashMemos(1L, deletedAt.plusHours(1), 200L, 10)).thenReturn(response);
 
@@ -1264,6 +1264,7 @@ class MemoControllerTest {
                     .andExpect(jsonPath("$.data.memos[0].memoId").value(100))
                     .andExpect(jsonPath("$.data.memos[0].imageCount").value(1))
                     .andExpect(jsonPath("$.data.memos[0].fileCount").value(2))
+                    .andExpect(jsonPath("$.data.memos[0].remainingDays").value(7))
                     .andExpect(jsonPath("$.data.memos[0].deletedAt").value("2026-11-20T10:00:00"));
 
             verify(memoService, never()).getOneMemoDetail(anyLong(), anyLong());

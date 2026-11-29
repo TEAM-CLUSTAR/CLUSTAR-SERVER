@@ -878,6 +878,7 @@ public class MemoServiceImpl implements MemoService {
         Map<Long, Long> imageCountMap = memoImageRepository.countImagesByMemoId(memoIds);
         Map<Long, Long> fileCountMap = memoFileRepository.countFilesByMemoId(memoIds);
 
+        LocalDateTime now = LocalDateTime.now();
         List<MemoTrashListResponse.TrashMemoResponse> responses = memos.stream()
                 .map(memo -> {
                     String s3Key = representativeImageS3KeyMap.get(memo.getId());
@@ -886,7 +887,8 @@ public class MemoServiceImpl implements MemoService {
                             MarkdownUtil.strip(memo.getContent()),
                             s3Key != null ? s3Util.generatePresignedUrl(s3Key) : null,
                             imageCountMap.getOrDefault(memo.getId(), 0L).intValue(),
-                            fileCountMap.getOrDefault(memo.getId(), 0L).intValue()
+                            fileCountMap.getOrDefault(memo.getId(), 0L).intValue(),
+                            memoTrashProperties.remainingDays(memo.getDeletedAt(), now)
                     );
                 })
                 .toList();

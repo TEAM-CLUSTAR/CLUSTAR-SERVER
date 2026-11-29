@@ -18,7 +18,7 @@ public record MemoTrashListResponse(
         return new MemoTrashListResponse(totalCount, memos);
     }
 
-    @Schema(requiredProperties = {"memoId", "title", "content", "representativeImageUrl", "imageCount", "fileCount", "isAiGenerated", "createdAt", "updatedAt", "deletedAt", "tagList"})
+    @Schema(requiredProperties = {"memoId", "title", "content", "representativeImageUrl", "imageCount", "fileCount", "isAiGenerated", "createdAt", "updatedAt", "deletedAt", "remainingDays", "tagList"})
     public record TrashMemoResponse(
             Long memoId,
             String title,
@@ -35,6 +35,8 @@ public record MemoTrashListResponse(
             LocalDateTime updatedAt,
             @Schema(description = "휴지통으로 옮긴 시각. 다음 페이지 조회 시 cursorDeletedAt에 전달합니다.")
             LocalDateTime deletedAt,
+            @Schema(nullable = true, description = "보관 기한까지 남은 일수. 하루 미만은 1, 만료 후는 0, 삭제 시각이 없으면 null입니다.")
+            Long remainingDays,
 
             List<MemoListDashboardResponse.TagResponse> tagList
     ) {
@@ -45,7 +47,8 @@ public record MemoTrashListResponse(
                 String content,
                 String representativeImageUrl,
                 int imageCount,
-                int fileCount
+                int fileCount,
+                Long remainingDays
         ) {
             return new TrashMemoResponse(
                     memo.getId(),
@@ -58,6 +61,7 @@ public record MemoTrashListResponse(
                     memo.getCreatedAt(),
                     memo.getUpdatedAt(),
                     memo.getDeletedAt(),
+                    remainingDays,
                     MemoListDashboardResponse.TagResponse.forMemo(memo)
             );
         }
