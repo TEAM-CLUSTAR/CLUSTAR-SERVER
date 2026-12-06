@@ -63,7 +63,7 @@ class TagRepositoryTest {
     }
 
     @Test
-    @DisplayName("자식과 손자 태그를 부모 기준으로 조회할 수 있다")
+    @DisplayName("자식과 손자 태그를 부모 기준으로 최근 생성 순으로 조회한다")
     void findHierarchyByParent_success() {
         // given
         User user = userRepository.save(createUser());
@@ -96,14 +96,14 @@ class TagRepositoryTest {
         em.clear();
 
         // when
-        List<Tag> children = tagRepository.findByUserIdAndParentIdOrderByCreatedAtAscIdAsc(user.getId(), parent.getId());
-        List<Tag> grandChildren = tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(user.getId(), parent.getId());
+        List<Tag> children = tagRepository.findByUserIdAndParentIdOrderByCreatedAtDescIdDesc(user.getId(), parent.getId());
+        List<Tag> grandChildren = tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(user.getId(), parent.getId());
 
         // then
         assertThat(children).extracting(Tag::getName)
-                .containsExactly("child-1", "child-2");
+                .containsExactly("child-2", "child-1");
         assertThat(grandChildren).extracting(Tag::getName)
-                .containsExactly("grand-1", "grand-2", "grand-3");
+                .containsExactly("grand-3", "grand-2", "grand-1");
     }
 
     @Test

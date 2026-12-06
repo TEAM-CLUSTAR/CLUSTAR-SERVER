@@ -114,7 +114,7 @@ public class TagController {
     @Operation(
             summary = "부모 태그 최대 10개 조회",
             description = """
-            사용자의 부모 태그 최대 10개를 생성일 오름차순으로 조회합니다.
+            사용자의 부모 태그 최대 10개를 최근 생성 순(생성일 내림차순)으로 조회합니다.
             """
     )
     @GetMapping("/parents")
@@ -132,6 +132,7 @@ public class TagController {
             summary = "부모 태그 기반 하위 태그 조회",
             description = """
             부모 태그를 기준으로 자식 태그와 손자 태그를 계층 구조로 조회합니다.
+            자식/손자 태그는 각각 최근 생성 순(생성일 내림차순)으로 정렬됩니다.
             """
     )
     @GetMapping("/parents/{parentTagId}/children")
