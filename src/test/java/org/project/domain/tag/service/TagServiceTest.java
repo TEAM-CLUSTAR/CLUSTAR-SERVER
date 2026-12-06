@@ -62,7 +62,7 @@ class TagServiceTest {
     }
 
     @Test
-    @DisplayName("부모 태그 목록을 조회한다")
+    @DisplayName("부모 태그 목록을 최근 생성 순으로 조회한다")
     void getParentTags_success() {
         // given
         User user = createUser();
@@ -77,7 +77,8 @@ class TagServiceTest {
 
         // then
         assertThat(response.tags()).hasSize(2);
-        assertThat(response.tags().get(0).name()).isEqualTo("parent-1");
+        assertThat(response.tags()).extracting(TagSummaryResponse::name)
+                .containsExactly("parent-2", "parent-1");
         assertThat(response.tags().get(0).color()).isIn(TagColorPalette.colors());
         assertThat(response.tags().get(0).parentId()).isNull();
     }
@@ -101,9 +102,9 @@ class TagServiceTest {
 
         when(tagRepository.findByIdAndUserIdAndParentIsNull(10L, 1L))
                 .thenReturn(Optional.of(parent));
-        when(tagRepository.findByUserIdAndParentIdOrderByCreatedAtAscIdAsc(1L, 10L))
+        when(tagRepository.findByUserIdAndParentIdOrderByCreatedAtDescIdDesc(1L, 10L))
                 .thenReturn(List.of(child1, child2));
-        when(tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(1L, 10L))
+        when(tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(1L, 10L))
                 .thenReturn(List.of(grand1, grand2));
 
         // when
@@ -261,9 +262,9 @@ class TagServiceTest {
         ReflectionTestUtils.setField(child, "id", 11L);
 
         when(tagRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(parent));
-        when(tagRepository.findByUserIdAndParentIdOrderByCreatedAtAscIdAsc(1L, 10L))
+        when(tagRepository.findByUserIdAndParentIdOrderByCreatedAtDescIdDesc(1L, 10L))
                 .thenReturn(List.of(child));
-        when(tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(1L, 10L))
+        when(tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(1L, 10L))
                 .thenReturn(List.of());
 
         // when
@@ -289,16 +290,16 @@ class TagServiceTest {
         ReflectionTestUtils.setField(grandChild, "id", 12L);
 
         when(tagRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(parent));
-        when(tagRepository.findByUserIdAndParentIdOrderByCreatedAtAscIdAsc(1L, 10L))
+        when(tagRepository.findByUserIdAndParentIdOrderByCreatedAtDescIdDesc(1L, 10L))
                 .thenReturn(List.of(child));
-        when(tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(1L, 10L))
+        when(tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(1L, 10L))
                 .thenReturn(List.of(grandChild));
 
         // when
         tagService.deleteTag(1L, 10L);
 
         // then
-        verify(tagRepository).findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(1L, 10L);
+        verify(tagRepository).findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(1L, 10L);
         verify(memoTagRepository).deleteByTagIds(List.of(12L, 11L, 10L));
         verify(tagRepository).deleteAllInBatch(List.of(grandChild, child, parent));
     }

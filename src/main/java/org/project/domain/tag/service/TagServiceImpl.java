@@ -26,7 +26,6 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Collections;
 import java.util.Set;
 
 @Service
@@ -47,10 +46,8 @@ public class TagServiceImpl implements TagService{
 
     @Override
     public TagParentListResponse getParentTags(Long userId) {
-        List<Tag> tags = new ArrayList<>(
-                tagRepository.findTop10ByUserIdAndParentIsNullOrderByCreatedAtDescIdDesc(userId)
-        );
-        Collections.reverse(tags);
+        // 최근 생성 순(최신이 위)
+        List<Tag> tags = tagRepository.findTop10ByUserIdAndParentIsNullOrderByCreatedAtDescIdDesc(userId);
         return TagParentListResponse.from(tags);
     }
 
@@ -59,8 +56,8 @@ public class TagServiceImpl implements TagService{
         Tag parentTag = tagRepository.findByIdAndUserIdAndParentIsNull(parentTagId, userId)
                 .orElseThrow(() -> new TagException(TagErrorCode.PARENT_TAG_NOT_FOUND));
 
-        List<Tag> childTags = tagRepository.findByUserIdAndParentIdOrderByCreatedAtAscIdAsc(userId, parentTagId);
-        List<Tag> grandChildTags = tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(userId, parentTagId);
+        List<Tag> childTags = tagRepository.findByUserIdAndParentIdOrderByCreatedAtDescIdDesc(userId, parentTagId);
+        List<Tag> grandChildTags = tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(userId, parentTagId);
 
         Map<Long, List<Tag>> grandChildTagsByParentId = grandChildTags.stream()
                 .collect(Collectors.groupingBy(tag -> tag.getParent().getId()));
@@ -112,8 +109,8 @@ public class TagServiceImpl implements TagService{
     public void deleteTag(Long userId, Long tagId) {
         Tag target = getTagOrThrow(userId, tagId);
 
-        List<Tag> childTags = tagRepository.findByUserIdAndParentIdOrderByCreatedAtAscIdAsc(userId, tagId);
-        List<Tag> grandChildTags = tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(userId, tagId);
+        List<Tag> childTags = tagRepository.findByUserIdAndParentIdOrderByCreatedAtDescIdDesc(userId, tagId);
+        List<Tag> grandChildTags = tagRepository.findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(userId, tagId);
 
         List<Long> tagIds = new ArrayList<>();
         grandChildTags.forEach(tag -> tagIds.add(tag.getId()));

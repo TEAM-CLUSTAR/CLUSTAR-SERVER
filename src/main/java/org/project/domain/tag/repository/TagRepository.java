@@ -26,7 +26,7 @@ public interface TagRepository extends JpaRepository<Tag, Long> {
 
     Optional<Tag> findByIdAndUserIdAndParentIsNull(Long id, Long userId);
 
-    List<Tag> findByUserIdAndParentIdOrderByCreatedAtAscIdAsc(Long userId, Long parentId);
+    List<Tag> findByUserIdAndParentIdOrderByCreatedAtDescIdDesc(Long userId, Long parentId);
 
-    List<Tag> findByUserIdAndParentParentIdOrderByCreatedAtAscIdAsc(Long userId, Long parentId);
+    List<Tag> findByUserIdAndParentParentIdOrderByCreatedAtDescIdDesc(Long userId, Long parentId);
 }
