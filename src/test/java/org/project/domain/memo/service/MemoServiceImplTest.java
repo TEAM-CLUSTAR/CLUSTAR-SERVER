@@ -1742,7 +1742,7 @@ class MemoServiceImplTest {
 
             MemoDetailResponse response = memoService.getOneMemoDetail(userId, memoId);
 
-            assertThat(response.tagList()).extracting(MemoListDashboardResponse.TagResponse::name)
+            assertThat(response.tagList()).extracting(MemoDetailResponse.MemoTagInfo::name)
                     .containsExactly("AI 결과물");
             assertThat(response.sourceMemos()).containsExactly(
                     new MemoDetailResponse.SourceMemoInfo(5L, "원본5", MemoDetailResponse.SourceMemoStatus.ACTIVE),

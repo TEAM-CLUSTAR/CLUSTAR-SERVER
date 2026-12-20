@@ -215,6 +215,7 @@ public class MemoController {
             AI가 생성한 메모일 경우 선택한 메모의 ID를 리스트로 반환합니다.
             AI가 생성한 메모가 아닐 경우 선택한 메모가 없으므로 빈 리스트를 반환합니다.
             태그는 리스트의 앞부터 우선순위가 높은 순서 입니다.
+            하위 태그는 parentTags에 상위 태그 경로(최상위 → 바로 위 부모)를 함께 반환합니다. 예: 개발 > 프론트엔드
             """)
     @BusinessExceptionDescription(SwaggerResponseDescription.GET_ONE_MEMO)
     public ResponseEntity<ApiResponse<MemoDetailResponse>> getOneDetailMemo
