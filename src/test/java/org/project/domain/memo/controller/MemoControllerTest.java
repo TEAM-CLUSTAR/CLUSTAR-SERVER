@@ -1080,9 +1080,10 @@ class MemoControllerTest {
                     List.of(image1, image2),
                     List.of(file),
                     List.of(
-                            new MemoListDashboardResponse.TagResponse(1L, "SOPT", "sky", TagType.NORMAL),
-                            new MemoListDashboardResponse.TagResponse(2L, "교양", "green", TagType.NORMAL),
-                            new MemoListDashboardResponse.TagResponse(3L, "레퍼런스", "violet", TagType.NORMAL)
+                            new MemoDetailResponse.MemoTagInfo(1L, "SOPT", "sky", TagType.NORMAL, List.of()),
+                            new MemoDetailResponse.MemoTagInfo(2L, "교양", "green", TagType.NORMAL,
+                                    List.of(new MemoDetailResponse.ParentTagInfo(9L, "학교"))),
+                            new MemoDetailResponse.MemoTagInfo(3L, "레퍼런스", "violet", TagType.NORMAL, List.of())
                     ),
                     LocalDateTime.of(2026, 1, 16, 10, 30),
                     LocalDateTime.of(2026, 1, 16, 11, 30),
@@ -1117,6 +1118,9 @@ class MemoControllerTest {
                     .andExpect(jsonPath("$.data.tagList[0].tagId").value(1L))
                     .andExpect(jsonPath("$.data.tagList[0].name").value("SOPT"))
                     .andExpect(jsonPath("$.data.tagList[0].color").value("sky"))
+                    .andExpect(jsonPath("$.data.tagList[0].parentTags").isEmpty())
+                    .andExpect(jsonPath("$.data.tagList[1].parentTags[0].tagId").value(9L))
+                    .andExpect(jsonPath("$.data.tagList[1].parentTags[0].name").value("학교"))
                     .andExpect(jsonPath("$.data.updatedAt").value("2026-01-16T11:30:00"))
                     .andExpect(jsonPath("$.data.isAiGenerated").value(false))
                     .andExpect(jsonPath("$.data.sourceMemoTitleList").isArray())
@@ -1140,7 +1144,7 @@ class MemoControllerTest {
                     "사용자가 직접 작성한 메모입니다.",
                     List.of(),
                     List.of(),
-                    List.of(new MemoListDashboardResponse.TagResponse(1L, "개인", "magenta", TagType.NORMAL)),
+                    List.of(new MemoDetailResponse.MemoTagInfo(1L, "개인", "magenta", TagType.NORMAL, List.of())),
                     LocalDateTime.of(2026, 1, 16, 12, 0),
                     LocalDateTime.of(2026, 1, 16, 12, 30),
                     false,  // AI 생성 아님
@@ -1181,7 +1185,7 @@ class MemoControllerTest {
                     "이미지나 파일 없이 텍스트만 있습니다.",
                     List.of(),  // 이미지 없음
                     List.of(),  // 파일 없음
-                    List.of(new MemoListDashboardResponse.TagResponse(1L, "메모", "rose", TagType.NORMAL)),
+                    List.of(new MemoDetailResponse.MemoTagInfo(1L, "메모", "rose", TagType.NORMAL, List.of())),
                     LocalDateTime.of(2026, 1, 16, 13, 0),
                     LocalDateTime.of(2026, 1, 16, 13, 30),
                     false,

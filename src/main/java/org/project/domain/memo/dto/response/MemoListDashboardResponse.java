@@ -9,6 +9,7 @@ import org.project.global.util.MemoContentUtils;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Schema(requiredProperties = {"totalCount", "memos"})
 public record MemoListDashboardResponse(
@@ -112,16 +113,22 @@ public record MemoListDashboardResponse(
 
         public static List<TagResponse> forMemo(Memo memo) {
             List<TagResponse> tags = new ArrayList<>();
-            if (Boolean.TRUE.equals(memo.getIsAiGenerated())) {
-                String name = memo.getAiOption() == null ? "AI 결과물" : switch (memo.getAiOption()) {
-                    case SUMMARY -> "요약";
-                    case STRUCTURE -> "구조화";
-                    case MERGE, DEFAULT -> "정리";
-                };
-                tags.add(new TagResponse(null, name, "grey", TagType.AI));
-            }
+            aiTagOf(memo).ifPresent(tags::add);
             memo.getMemoTags().forEach(link -> tags.add(from(link.getTag())));
             return tags;
+        }
+
+        // AI 메모에만 붙는 표시용 태그 (DB에 없는 태그라 tagId가 null)
+        static Optional<TagResponse> aiTagOf(Memo memo) {
+            if (!Boolean.TRUE.equals(memo.getIsAiGenerated())) {
+                return Optional.empty();
+            }
+            String name = memo.getAiOption() == null ? "AI 결과물" : switch (memo.getAiOption()) {
+                case SUMMARY -> "요약";
+                case STRUCTURE -> "구조화";
+                case MERGE, DEFAULT -> "정리";
+            };
+            return Optional.of(new TagResponse(null, name, "grey", TagType.AI));
         }
 
         public static TagResponse from(Tag tag) {

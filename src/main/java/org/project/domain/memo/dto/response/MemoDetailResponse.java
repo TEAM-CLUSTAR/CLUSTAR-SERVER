@@ -2,8 +2,12 @@ package org.project.domain.memo.dto.response;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.project.domain.memo.entity.Memo;
+import org.project.domain.tag.dto.response.TagType;
+import org.project.domain.tag.entity.Tag;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
 
 @Schema(requiredProperties = {"memoId", "title", "content", "images", "files", "tagList", "createdAt", "updatedAt", "isAiGenerated", "sourceMemoTitleList", "sourceMemos"})
@@ -24,8 +28,8 @@ public record MemoDetailResponse(
         @Schema(description = "첨부 파일 정보 목록")
         List<FileInfo> files,
 
-        @Schema(description = "메모에 딸린 태그들")
-        List<MemoListDashboardResponse.TagResponse> tagList,
+        @Schema(description = "메모에 딸린 태그들 (직접 붙인 태그만, 상위 태그는 각 태그의 parentTags로 제공)")
+        List<MemoTagInfo> tagList,
 
         @Schema(description = "메모 생성 시각", example = "2026-01-13T10:30:00")
         LocalDateTime createdAt,
@@ -66,6 +70,56 @@ public record MemoDetailResponse(
 
             @Schema(description = "원본 메모 상태", example = "ACTIVE")
             SourceMemoStatus status
+    ) {}
+
+    @Schema(description = "메모에 붙은 태그", requiredProperties = {"tagId", "name", "color", "type", "parentTags"})
+    public record MemoTagInfo(
+
+            @Schema(nullable = true, description = "일반 태그 ID. AI 표시 태그는 null입니다.", example = "3")
+            Long tagId,
+
+            @Schema(description = "태그 이름", example = "프론트엔드")
+            String name,
+
+            @Schema(description = "태그 색상", example = "violet")
+            String color,
+
+            TagType type,
+
+            @Schema(description = "상위 태그 경로 (최상위 → 바로 위 부모 순서). 최상위 태그와 AI 표시 태그는 빈 리스트")
+            List<ParentTagInfo> parentTags
+    ) {
+
+        static List<MemoTagInfo> forMemo(Memo memo) {
+            List<MemoTagInfo> tags = new ArrayList<>();
+            MemoListDashboardResponse.TagResponse.aiTagOf(memo)
+                    .ifPresent(ai -> tags.add(new MemoTagInfo(ai.tagId(), ai.name(), ai.color(), ai.type(), List.of())));
+            memo.getTags().forEach(tag -> tags.add(from(tag)));
+            return tags;
+        }
+
+        private static MemoTagInfo from(Tag tag) {
+            return new MemoTagInfo(tag.getId(), tag.getName(), tag.getColor(), TagType.NORMAL, parentsOf(tag));
+        }
+
+        // 부모를 따라 올라가며 앞에 끼워 넣어 최상위 태그가 맨 앞에 오게 한다 (태그는 최대 3단계)
+        private static List<ParentTagInfo> parentsOf(Tag tag) {
+            LinkedList<ParentTagInfo> parents = new LinkedList<>();
+            for (Tag parent = tag.getParent(); parent != null; parent = parent.getParent()) {
+                parents.addFirst(new ParentTagInfo(parent.getId(), parent.getName()));
+            }
+            return parents;
+        }
+    }
+
+    @Schema(description = "상위 태그", requiredProperties = {"tagId", "name"})
+    public record ParentTagInfo(
+
+            @Schema(description = "상위 태그 ID", example = "1")
+            Long tagId,
+
+            @Schema(description = "상위 태그 이름", example = "개발")
+            String name
     ) {}
 
     @Schema(description = "이미지 정보", requiredProperties = {"imageId", "imageUrl", "imageName", "imageExtension", "imageSize"})
@@ -120,7 +174,7 @@ public record MemoDetailResponse(
                 memo.getContent(),
                 images,
                 files,
-                MemoListDashboardResponse.TagResponse.forMemo(memo),
+                MemoTagInfo.forMemo(memo),
                 memo.getCreatedAt(),
                 memo.getUpdatedAt(),
                 memo.getIsAiGenerated(),
