@@ -4,7 +4,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.project.domain.memo.entity.Memo;
 import org.project.domain.memo.repository.MemoRepository;
-import org.project.domain.review.entity.FindingCategory;
 import org.project.domain.review.entity.Review;
 import org.project.domain.review.entity.ReviewAiCallLog;
 import org.project.domain.review.entity.ReviewAiCallLog.ReviewAiCall;
@@ -125,7 +124,7 @@ class ReviewRepositoryTest {
         Review review = reviewRepository.save(Review.start(saveMemo(), 2, "본문"));
         String longText = "가".repeat(300);
 
-        findingRepository.save(ReviewFinding.create(review, 1, FindingCategory.CRITERIA, longText,
+        findingRepository.save(ReviewFinding.create(review, 1, "판단 기준", longText,
                 "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.", longText, "짚은 곳", "근거", "질문"));
         em.flush();
         em.clear();
@@ -146,7 +145,7 @@ class ReviewRepositoryTest {
     }
 
     private ReviewFinding finding(Review review, int number) {
-        return ReviewFinding.create(review, number, FindingCategory.CRITERIA, "2. 타깃",
+        return ReviewFinding.create(review, number, "판단 기준", "2. 타깃",
                 "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.",
                 "타깃 학년을 고른 기준이 없어요", "짚은 곳", "근거", "질문");
     }

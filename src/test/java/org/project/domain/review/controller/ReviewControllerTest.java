@@ -8,10 +8,10 @@ import org.project.domain.review.dto.response.ApplyResponse;
 import org.project.domain.review.dto.response.EndReviewResponse;
 import org.project.domain.review.dto.response.AnswerResponse;
 import org.project.domain.review.dto.response.FindingResponse;
+import org.project.domain.review.dto.response.FollowUpResponse;
 import org.project.domain.review.dto.response.RefineResponse;
 import org.project.domain.review.dto.response.ReviewMessageResponse;
 import org.project.domain.review.dto.response.ReviewResponse;
-import org.project.domain.review.entity.FindingCategory;
 import org.project.domain.review.entity.FindingStatus;
 import org.project.domain.review.entity.ReviewMessageRole;
 import org.project.domain.review.service.ReviewFindingService;
@@ -66,6 +66,35 @@ class ReviewControllerTest {
     private JWTFilter jwtFilter;
 
     @Test
+    @WithMockCustomUser
+    void stopByMemoId() throws Exception {
+        mockMvc.perform(post("/api/v1/ai/reviews/stop").param("memoId", "3"))
+                .andExpect(status().isOk());
+        verify(reviewService).stopReview(1L, 3L);
+    }
+
+    @Test
+    @WithMockCustomUser
+    void retryWithoutResendingAnswer() throws Exception {
+        when(findingService.retryFollowUp(1L, 12L, 101L)).thenReturn(new FollowUpResponse(101L,
+                new ReviewMessageResponse(502L, ReviewMessageRole.AI, "후속 질문?", LocalDateTime.now())));
+        mockMvc.perform(post("/api/v1/ai/reviews/12/findings/101/follow-up/retry"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.aiMessage.messageId").value(502));
+    }
+
+    @Test
+    @WithMockCustomUser
+    void undoReturnsRestoredMemo() throws Exception {
+        when(findingService.undo(1L, 12L, 101L)).thenReturn(new ApplyResponse(3L, "본문", LocalDateTime.now(),
+                new ApplyResponse.AppliedFinding(101L, FindingStatus.ANSWERING, null), null));
+        mockMvc.perform(post("/api/v1/ai/reviews/12/findings/101/undo"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("본문"))
+                .andExpect(jsonPath("$.data.finding.status").value("ANSWERING"));
+    }
+
+    @Test
     @DisplayName("진행 중 검토가 없으면 review 필드를 null로 내려준다")
     @WithMockCustomUser
     void getActiveReview_noReview() throws Exception {
@@ -83,7 +112,7 @@ class ReviewControllerTest {
     @WithMockCustomUser
     void getActiveReview_withReview() throws Exception {
         FindingResponse finding = new FindingResponse(
-                101L, 1, FindingCategory.CRITERIA, "2. 타깃",
+                101L, 1, "판단 기준", "2. 타깃",
                 "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.",
                 "타깃 학년을 고른 기준이 없어요", "짚은 곳", "근거",
                 "여러 학년 중 1~2학년을 주 사용자로 고른 기준은 무엇인가요?",
@@ -99,7 +128,7 @@ class ReviewControllerTest {
                 .andExpect(jsonPath("$.data.currentVersion").value(2))
                 .andExpect(jsonPath("$.data.review.reviewId").value(12))
                 .andExpect(jsonPath("$.data.review.version").value(2))
-                .andExpect(jsonPath("$.data.review.findings[0].category").value("CRITERIA"))
+                .andExpect(jsonPath("$.data.review.findings[0].category").value("판단 기준"))
                 .andExpect(jsonPath("$.data.review.findings[0].status").value("ANSWERING"))
                 .andExpect(jsonPath("$.data.review.findings[0].messages[0].role").value("USER"))
                 .andExpect(jsonPath("$.data.review.findings[0].appliedText").value(nullValue()));
@@ -121,7 +150,7 @@ class ReviewControllerTest {
     @WithMockCustomUser
     void startReview_created() throws Exception {
         FindingResponse finding = new FindingResponse(
-                101L, 1, FindingCategory.CRITERIA, "2. 타깃",
+                101L, 1, "판단 기준", "2. 타깃",
                 "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.",
                 "타깃 학년을 고른 기준이 없어요", "짚은 곳", "근거", "질문",
                 FindingStatus.OPEN, List.of(), null
@@ -185,20 +214,20 @@ class ReviewControllerTest {
     }
 
     @Test
-    @DisplayName("두 번째 답부터는 aiMessage를 null로 내려준다")
+    @DisplayName("두 번째 답부터는 aiMessage에 안내를 내려준다")
     @WithMockCustomUser
     void answer_withoutFollowUp() throws Exception {
         when(findingService.answer(1L, 12L, 101L, "둘째 답")).thenReturn(new AnswerResponse(
                 101L, FindingStatus.ANSWERING,
                 new ReviewMessageResponse(503L, ReviewMessageRole.USER, "둘째 답", LocalDateTime.now()),
-                null
+                ReviewMessageResponse.guide("안내")
         ));
 
         mockMvc.perform(post("/api/v1/ai/reviews/12/findings/101/answers")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\": \"둘째 답\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.aiMessage").value(nullValue()));
+                .andExpect(jsonPath("$.data.aiMessage.content").value("안내"));
     }
 
     @Test
@@ -251,7 +280,7 @@ class ReviewControllerTest {
     @WithMockCustomUser
     void refine_ok() throws Exception {
         when(findingService.refine(1L, 12L, 101L)).thenReturn(new RefineResponse(
-                101L, "선정 기준: 1~2학년이 많이 사기 때문이다.", "음 1~2학년이 많이 사서"));
+                101L, "선정 기준: 1~2학년이 많이 사기 때문이다.", "음 1~2학년이 많이 사서", ReviewMessageResponse.guide("미리보기")));
 
         mockMvc.perform(post("/api/v1/ai/reviews/12/findings/101/refine"))
                 .andExpect(status().isOk())
@@ -288,7 +317,7 @@ class ReviewControllerTest {
     void apply_ok() throws Exception {
         when(findingService.apply(1L, 12L, 101L, ApplyType.REFINED, "선정 기준: 많이 사기 때문이다.")).thenReturn(new ApplyResponse(
                 3L, "2. 타깃\n짚은 문장\n선정 기준: 많이 사기 때문이다.", LocalDateTime.of(2026, 11, 22, 15, 0),
-                new ApplyResponse.AppliedFinding(101L, FindingStatus.APPLIED, "선정 기준: 많이 사기 때문이다.")));
+                new ApplyResponse.AppliedFinding(101L, FindingStatus.APPLIED, "선정 기준: 많이 사기 때문이다."), ReviewMessageResponse.guide("완료")));
 
         mockMvc.perform(post("/api/v1/ai/reviews/12/findings/101/apply")
                         .contentType(MediaType.APPLICATION_JSON)

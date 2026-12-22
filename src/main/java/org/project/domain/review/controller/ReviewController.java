@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.project.domain.review.dto.request.ReviewAnswerRequest;
 import org.project.domain.review.dto.request.ReviewApplyRequest;
 import org.project.domain.review.dto.response.ApplyResponse;
+import org.project.domain.review.dto.response.FollowUpResponse;
 import org.project.domain.review.dto.response.EndReviewResponse;
 import org.project.domain.review.dto.request.ReviewStartRequest;
 import org.project.domain.review.dto.response.ActiveReviewResponse;
@@ -78,6 +79,20 @@ public class ReviewController {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.created(response));
     }
 
+    @Operation(summary = "검토 중지", description = """
+            메모의 진행 중인 최초 분석과 다시 검토 결과를 폐기합니다. 기존 검토와 본문은 유지됩니다.
+            이미 저장된 검토에는 영향이 없습니다. 외부 호출은 계속될 수 있으며 중지된 결과 저장 시 원 요청은 409입니다.
+            """)
+    @PostMapping("/stop")
+    @BusinessExceptionDescription(SwaggerResponseDescription.GET_ACTIVE_REVIEW)
+    public ResponseEntity<ApiResponse<Void>> stopReview(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam Long memoId
+    ) {
+        reviewService.stopReview(userDetails.getUserId(), memoId);
+        return ResponseEntity.ok(ApiResponse.ok(null));
+    }
+
     @Operation(
             summary = "다시 검토",
             description = """
@@ -123,8 +138,8 @@ public class ReviewController {
             description = """
                     빈틈 카드 입력창의 ↑ 버튼. 내 답을 저장하고 카드를 ANSWERING으로 바꿉니다.
                     - 첫 답이면 AI가 후속 질문을 만들어 `aiMessage`로 함께 돌려줍니다(수 초 소요)
-                    - 두 번째 답부터는 `aiMessage`가 null입니다. 이때 프론트가 고정 안내 문구를 보여줍니다
-                    - 후속 질문 생성이 실패해도 답은 저장되고 `aiMessage`만 null로 옵니다(에러 아님)
+                    - 두 번째 답부터는 `aiMessage.content`에 반영하기 안내가 옵니다(안내는 저장하지 않음)
+                    - 후속 질문 생성이 실패해도 답은 저장되고 `aiMessage`만 null로 옵니다. 이때 후속 질문 다시 시도를 사용하세요
                     - 답은 1000자 이하, 이미 반영한 카드면 409
                     """
     )
@@ -138,6 +153,28 @@ public class ReviewController {
     ) {
         AnswerResponse response = findingService.answer(userDetails.getUserId(), reviewId, findingId, request.content());
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @Operation(summary = "후속 질문 다시 시도", description = "첫 답만 있고 후속 질문이 없을 때 호출합니다. 답은 다시 보내지 않습니다. 생성 실패 시 503입니다.")
+    @PostMapping("/{reviewId}/findings/{findingId}/follow-up/retry")
+    @BusinessExceptionDescription(SwaggerResponseDescription.RETRY_FOLLOW_UP)
+    public ResponseEntity<ApiResponse<FollowUpResponse>> retryFollowUp(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long reviewId,
+            @PathVariable Long findingId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(findingService.retryFollowUp(userDetails.getUserId(), reviewId, findingId)));
+    }
+
+    @Operation(summary = "반영 되돌리기", description = "반영한 문장만 제거하고 대화를 유지합니다. 편집기를 content로 교체하세요. 위치나 문장이 달라졌으면 409입니다.")
+    @PostMapping("/{reviewId}/findings/{findingId}/undo")
+    @BusinessExceptionDescription(SwaggerResponseDescription.UNDO_FINDING)
+    public ResponseEntity<ApiResponse<ApplyResponse>> undo(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long reviewId,
+            @PathVariable Long findingId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(findingService.undo(userDetails.getUserId(), reviewId, findingId)));
     }
 
     @Operation(

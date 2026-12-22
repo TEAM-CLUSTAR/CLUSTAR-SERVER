@@ -1,7 +1,6 @@
 package org.project.domain.review.support;
 
 import org.project.domain.review.ai.dto.FindingDraft;
-import org.project.domain.review.entity.FindingCategory;
 
 import java.util.Comparator;
 import java.util.HashSet;
@@ -31,15 +30,15 @@ public final class FindingDrafts {
     }
 
     private static Optional<Positioned> validate(String content, FindingDraft draft) {
-        Optional<FindingCategory> category = parseCategory(draft.category());
-        if (category.isEmpty() || hasBlank(draft)) {
+        String category = draft.category() == null ? "" : draft.category().strip();
+        if (category.length() > 20 || !category.matches("[가-힣]+( [가-힣]+)*") || hasBlank(draft)) {
             return Optional.empty();
         }
 
         return AnchorTextLocator.locate(content, draft.sectionLabel(), draft.anchorText())
                 .map(located -> new Positioned(
                         new ValidFindingDraft(
-                                category.get(),
+                                category,
                                 draft.sectionLabel() == null ? "" : draft.sectionLabel().trim(),
                                 located.text(),
                                 draft.title().trim(),
@@ -49,17 +48,6 @@ public final class FindingDrafts {
                         ),
                         located.start()
                 ));
-    }
-
-    private static Optional<FindingCategory> parseCategory(String value) {
-        if (value == null) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(FindingCategory.valueOf(value.trim()));
-        } catch (IllegalArgumentException e) {
-            return Optional.empty();
-        }
     }
 
     private static boolean hasBlank(FindingDraft draft) {

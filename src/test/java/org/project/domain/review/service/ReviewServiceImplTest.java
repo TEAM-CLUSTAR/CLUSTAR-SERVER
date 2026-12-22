@@ -19,7 +19,6 @@ import org.project.domain.review.dto.response.ActiveReviewResponse;
 import org.project.domain.review.dto.response.EndReviewResponse;
 import org.project.domain.review.dto.response.FindingResponse;
 import org.project.domain.review.dto.response.ReviewResponse;
-import org.project.domain.review.entity.FindingCategory;
 import org.project.domain.review.entity.FindingStatus;
 import org.project.domain.review.entity.Review;
 import org.project.domain.review.entity.ReviewFinding;
@@ -93,12 +92,12 @@ class ReviewServiceImplTest {
                     draft(ANCHOR), draft("본문에 없는 문장.")
             )));
             ReviewResponse saved = new ReviewResponse(12L, 2, List.of());
-            when(reviewWriter.saveNewReview(eq(MEMO_ID), eq(content), any())).thenReturn(saved);
+            when(reviewWriter.saveNewReview(eq(MEMO_ID), eq(0L), eq(content), any())).thenReturn(saved);
 
             ReviewResponse response = reviewService.startReview(USER_ID, MEMO_ID);
 
             assertThat(response).isSameAs(saved);
-            verify(reviewWriter).saveNewReview(eq(MEMO_ID), eq(content), argThat((List<ValidFindingDraft> drafts) ->
+            verify(reviewWriter).saveNewReview(eq(MEMO_ID), eq(0L), eq(content), argThat((List<ValidFindingDraft> drafts) ->
                     drafts.size() == 1 && drafts.get(0).anchorText().equals(ANCHOR)));
         }
 
@@ -143,7 +142,7 @@ class ReviewServiceImplTest {
                     .isInstanceOf(ReviewException.class)
                     .extracting("errorCode")
                     .isEqualTo(ReviewErrorCode.REVIEW_AI_FAILED);
-            verify(reviewWriter, never()).saveNewReview(anyLong(), anyString(), any());
+            verify(reviewWriter, never()).saveNewReview(anyLong(), anyLong(), anyString(), any());
         }
 
         @Test
@@ -153,7 +152,7 @@ class ReviewServiceImplTest {
             givenMyMemo(content);
             when(reviewRepository.findByMemoIdAndStatus(MEMO_ID, ReviewStatus.ACTIVE)).thenReturn(Optional.empty());
             when(reviewAiClient.analyze(anyLong(), anyString(), anyString(), any(), any())).thenReturn(new AnalysisResult(List.of()));
-            when(reviewWriter.saveNewReview(eq(MEMO_ID), eq(content), eq(List.of())))
+            when(reviewWriter.saveNewReview(eq(MEMO_ID), eq(0L), eq(content), eq(List.of())))
                     .thenReturn(new ReviewResponse(12L, 2, List.of()));
 
             assertThat(reviewService.startReview(USER_ID, MEMO_ID).findings()).isEmpty();
@@ -166,7 +165,7 @@ class ReviewServiceImplTest {
             givenMyMemo(content);
             when(reviewRepository.findByMemoIdAndStatus(MEMO_ID, ReviewStatus.ACTIVE)).thenReturn(Optional.empty());
             when(reviewAiClient.analyze(anyLong(), anyString(), anyString(), any(), any())).thenReturn(new AnalysisResult(List.of()));
-            when(reviewWriter.saveNewReview(anyLong(), anyString(), any()))
+            when(reviewWriter.saveNewReview(anyLong(), anyLong(), anyString(), any()))
                     .thenThrow(new DataIntegrityViolationException("uk_review_memo_version"));
 
             assertThatThrownBy(() -> reviewService.startReview(USER_ID, MEMO_ID))
@@ -182,7 +181,7 @@ class ReviewServiceImplTest {
             givenMyMemo(content);
             when(reviewRepository.findByMemoIdAndStatus(MEMO_ID, ReviewStatus.ACTIVE)).thenReturn(Optional.empty());
             when(reviewAiClient.analyze(anyLong(), anyString(), anyString(), any(), any())).thenReturn(new AnalysisResult(List.of()));
-            when(reviewWriter.saveNewReview(anyLong(), anyString(), any()))
+            when(reviewWriter.saveNewReview(anyLong(), anyLong(), anyString(), any()))
                     .thenThrow(new DataIntegrityViolationException("value too long for column section_label"));
 
             assertThatThrownBy(() -> reviewService.startReview(USER_ID, MEMO_ID))
@@ -196,7 +195,7 @@ class ReviewServiceImplTest {
         }
 
         private FindingDraft draft(String anchorText) {
-            return new FindingDraft("CRITERIA", "2. 타깃", anchorText,
+            return new FindingDraft("판단 기준", "2. 타깃", anchorText,
                     "타깃 학년을 고른 기준이 없어요", "짚은 곳", "근거", "질문");
         }
     }
@@ -215,14 +214,14 @@ class ReviewServiceImplTest {
         void analyzesWithExcludedAnchorsAndSaves() {
             List<ResolvedGap> resolved = List.of(new ResolvedGap("선정 기준이 없어요", ANCHOR, "선정 기준: 많이 사기 때문이다."));
             when(reviewWriter.prepareRerun(USER_ID, REVIEW_ID))
-                    .thenReturn(new RerunInput(MEMO_ID, "제목", CONTENT, List.of(LEFT), resolved));
+                    .thenReturn(new RerunInput(MEMO_ID, 0L, "제목", CONTENT, List.of(LEFT), resolved));
             when(reviewAiClient.analyze(MEMO_ID, "제목", CONTENT, List.of(LEFT), resolved))
                     .thenReturn(new AnalysisResult(List.of(draft(ANCHOR), draft("본문에 없는 문장."))));
             ReviewResponse saved = new ReviewResponse(14L, 3, List.of());
-            when(reviewWriter.saveRerun(eq(MEMO_ID), eq(REVIEW_ID), eq(CONTENT), any(), eq(10))).thenReturn(saved);
+            when(reviewWriter.saveRerun(eq(MEMO_ID), eq(0L), eq(REVIEW_ID), eq(CONTENT), any(), eq(10))).thenReturn(saved);
 
             assertThat(reviewService.rerunReview(USER_ID, REVIEW_ID)).isSameAs(saved);
-            verify(reviewWriter).saveRerun(eq(MEMO_ID), eq(REVIEW_ID), eq(CONTENT), argThat((List<ValidFindingDraft> drafts) ->
+            verify(reviewWriter).saveRerun(eq(MEMO_ID), eq(0L), eq(REVIEW_ID), eq(CONTENT), argThat((List<ValidFindingDraft> drafts) ->
                     drafts.size() == 1 && drafts.get(0).anchorText().equals(ANCHOR)), eq(10));
         }
 
@@ -230,7 +229,7 @@ class ReviewServiceImplTest {
         @DisplayName("본문이 300자 미만이면 CONTENT_TOO_SHORT이고 AI를 부르지 않는다")
         void shortContent_throws() {
             when(reviewWriter.prepareRerun(USER_ID, REVIEW_ID))
-                    .thenReturn(new RerunInput(MEMO_ID, "제목", "짧은 본문", List.of(), List.of()));
+                    .thenReturn(new RerunInput(MEMO_ID, 0L, "제목", "짧은 본문", List.of(), List.of()));
 
             assertThatThrownBy(() -> reviewService.rerunReview(USER_ID, REVIEW_ID))
                     .isInstanceOf(ReviewLengthException.class);
@@ -241,7 +240,7 @@ class ReviewServiceImplTest {
         @DisplayName("AI가 준 빈틈이 전부 본문에 없으면 REVIEW_AI_FAILED이고 이전 버전을 건드리지 않는다")
         void allInvalid_throws() {
             when(reviewWriter.prepareRerun(USER_ID, REVIEW_ID))
-                    .thenReturn(new RerunInput(MEMO_ID, "제목", CONTENT, List.of(), List.of()));
+                    .thenReturn(new RerunInput(MEMO_ID, 0L, "제목", CONTENT, List.of(), List.of()));
             when(reviewAiClient.analyze(anyLong(), anyString(), anyString(), any(), any()))
                     .thenReturn(new AnalysisResult(List.of(draft("본문에 없는 문장."))));
 
@@ -249,16 +248,16 @@ class ReviewServiceImplTest {
                     .isInstanceOf(ReviewException.class)
                     .extracting("errorCode")
                     .isEqualTo(ReviewErrorCode.REVIEW_AI_FAILED);
-            verify(reviewWriter, never()).saveRerun(anyLong(), anyLong(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt());
+            verify(reviewWriter, never()).saveRerun(anyLong(), anyLong(), anyLong(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt());
         }
 
         @Test
         @DisplayName("동시에 두 번 눌러 같은 버전을 저장하려 하면 REVIEW_ALREADY_IN_PROGRESS")
         void concurrentRerun_throws() {
             when(reviewWriter.prepareRerun(USER_ID, REVIEW_ID))
-                    .thenReturn(new RerunInput(MEMO_ID, "제목", CONTENT, List.of(), List.of()));
+                    .thenReturn(new RerunInput(MEMO_ID, 0L, "제목", CONTENT, List.of(), List.of()));
             when(reviewAiClient.analyze(anyLong(), anyString(), anyString(), any(), any())).thenReturn(new AnalysisResult(List.of()));
-            when(reviewWriter.saveRerun(anyLong(), anyLong(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(reviewWriter.saveRerun(anyLong(), anyLong(), anyLong(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt()))
                     .thenThrow(new DataIntegrityViolationException("uk_review_memo_version"));
 
             assertThatThrownBy(() -> reviewService.rerunReview(USER_ID, REVIEW_ID))
@@ -271,9 +270,9 @@ class ReviewServiceImplTest {
         @DisplayName("버전 충돌이 아닌 DB 오류는 '진행 중' 409로 바꾸지 않고 그대로 던진다")
         void otherDataIntegrityError_isNotInProgress() {
             when(reviewWriter.prepareRerun(USER_ID, REVIEW_ID))
-                    .thenReturn(new RerunInput(MEMO_ID, "제목", CONTENT, List.of(), List.of()));
+                    .thenReturn(new RerunInput(MEMO_ID, 0L, "제목", CONTENT, List.of(), List.of()));
             when(reviewAiClient.analyze(anyLong(), anyString(), anyString(), any(), any())).thenReturn(new AnalysisResult(List.of()));
-            when(reviewWriter.saveRerun(anyLong(), anyLong(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(reviewWriter.saveRerun(anyLong(), anyLong(), anyLong(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt()))
                     .thenThrow(new DataIntegrityViolationException("value too long for column section_label"));
 
             assertThatThrownBy(() -> reviewService.rerunReview(USER_ID, REVIEW_ID))
@@ -281,7 +280,7 @@ class ReviewServiceImplTest {
         }
 
         private FindingDraft draft(String anchorText) {
-            return new FindingDraft("CRITERIA", "2. 타깃", anchorText, "제목", "짚은 곳", "근거", "질문");
+            return new FindingDraft("판단 기준", "2. 타깃", anchorText, "제목", "짚은 곳", "근거", "질문");
         }
     }
 
@@ -451,7 +450,7 @@ class ReviewServiceImplTest {
     }
 
     private ReviewFinding finding(Review review, int number) {
-        return ReviewFinding.create(review, number, FindingCategory.CRITERIA, "2. 타깃",
+        return ReviewFinding.create(review, number, "판단 기준", "2. 타깃",
                 "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.",
                 "타깃 학년을 고른 기준이 없어요", "짚은 곳", "근거", "질문");
     }
