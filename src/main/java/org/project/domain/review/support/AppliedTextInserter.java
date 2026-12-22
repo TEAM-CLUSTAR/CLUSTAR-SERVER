@@ -9,6 +9,23 @@ public final class AppliedTextInserter {
     private AppliedTextInserter() {
     }
 
+    // 삽입한 줄바꿈부터 마지막 줄 끝까지 일치해야 한다. 뒤에 사용자가 이어 쓴 내용도 보호한다.
+    public static Optional<String> removeAfterAnchorLine(String content, String sectionLabel, String anchorText, String appliedText) {
+        if (appliedText == null || appliedText.isBlank()) {
+            return Optional.empty();
+        }
+        return AnchorTextLocator.locate(content, sectionLabel, anchorText).flatMap(located -> {
+            int start = content.indexOf('\n', located.start() + located.text().length());
+            String block = "\n" + appliedText;
+            int end = start + block.length();
+            if (start < 0 || !content.startsWith(block, start)
+                    || (end < content.length() && content.charAt(end) != '\n')) {
+                return Optional.empty();
+            }
+            return Optional.of(content.substring(0, start) + content.substring(end));
+        });
+    }
+
     // 같은 문장이 여러 장에 있으면 카드의 소제목 아래 문장을 기준으로 한다
     public static Optional<String> insertAfterAnchorLine(String content, String sectionLabel, String anchorText, String appliedText) {
         return AnchorTextLocator.locate(content, sectionLabel, anchorText)

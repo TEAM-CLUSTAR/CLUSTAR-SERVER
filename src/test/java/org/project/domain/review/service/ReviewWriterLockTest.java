@@ -21,7 +21,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import org.project.domain.review.dto.response.ReviewMessageResponse;
-import org.project.domain.review.entity.FindingCategory;
 import org.project.domain.review.entity.ReviewFinding;
 import org.project.domain.review.entity.ReviewMessageRole;
 import org.project.domain.review.repository.ReviewFindingRepository;
@@ -63,7 +62,7 @@ class ReviewWriterLockTest {
 
         Throwable second = whileHoldingMemoLock(memo.getId(),
                 () -> reviewRepository.save(Review.start(memoRepository.getReferenceById(memo.getId()), 2, "A 본문")),
-                () -> reviewWriter.saveNewReview(memo.getId(), "B 본문", List.of()));
+                () -> reviewWriter.saveNewReview(memo.getId(), 0L, "B 본문", List.of()));
 
         assertThat(second).isInstanceOf(ReviewException.class);
         assertThat(((ReviewException) second).getErrorCode()).isEqualTo(ReviewErrorCode.REVIEW_ALREADY_IN_PROGRESS);
@@ -81,7 +80,7 @@ class ReviewWriterLockTest {
                     reviewRepository.findById(v2).orElseThrow().end();
                     reviewRepository.save(Review.start(memoRepository.getReferenceById(memo.getId()), 3, "A 본문"));
                 },
-                () -> reviewWriter.saveRerun(memo.getId(), v2, "B 본문", List.of(), 10));
+                () -> reviewWriter.saveRerun(memo.getId(), 0L, v2, "B 본문", List.of(), 10));
 
         assertThat(second).isInstanceOf(ReviewException.class);
         assertThat(((ReviewException) second).getErrorCode()).isEqualTo(ReviewErrorCode.REVIEW_NOT_FOUND);
@@ -102,7 +101,7 @@ class ReviewWriterLockTest {
                 reviewRepository.findById(v3).orElseThrow().end();
                 reviewRepository.save(Review.start(memoRepository.getReferenceById(memo.getId()), 4, "다른 탭"));
             });
-            reviewWriter.saveRerun(memo.getId(), v3, "B 본문", List.of(), 10);
+            reviewWriter.saveRerun(memo.getId(), 0L, v3, "B 본문", List.of(), 10);
         });
 
         assertThat(thrown).isInstanceOf(ReviewException.class);
@@ -115,7 +114,7 @@ class ReviewWriterLockTest {
     void saveAiMessage_staleFindingInSameRequest_isSkipped() {
         Memo memo = saveMemo();
         Review review = reviewRepository.save(Review.start(memo, 2, "본문"));
-        Long findingId = findingRepository.save(ReviewFinding.create(review, 1, FindingCategory.CRITERIA, "2. 타깃",
+        Long findingId = findingRepository.save(ReviewFinding.create(review, 1, "판단 기준", "2. 타깃",
                 "본문", "제목", "짚은 곳", "근거", "질문")).getId();
 
         AtomicReference<ReviewMessageResponse> saved = new AtomicReference<>();

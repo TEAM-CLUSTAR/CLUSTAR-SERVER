@@ -58,6 +58,7 @@ public class ReviewServiceImpl implements ReviewService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReviewResponse startReview(Long userId, Long memoId) {
         Memo memo = getMyMemo(userId, memoId);
+        long stopGeneration = memo.getReviewStopGeneration();
         String content = memo.getContent();
         validateContentLength(content);
         if (reviewRepository.findByMemoIdAndStatus(memoId, ReviewStatus.ACTIVE).isPresent()) {
@@ -67,9 +68,18 @@ public class ReviewServiceImpl implements ReviewService {
         List<ValidFindingDraft> drafts = analyzeAndSanitize(memoId, memo.getTitle(), content, List.of(), List.of());
 
         try {
-            return reviewWriter.saveNewReview(memoId, content, drafts);
+            return reviewWriter.saveNewReview(memoId, stopGeneration, content, drafts);
         } catch (DataIntegrityViolationException e) {
             throw toInProgressIfVersionConflict(e);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void stopReview(Long userId, Long memoId) {
+        getMyMemo(userId, memoId);
+        if (reviewRepository.stopAnalysis(memoId, userId) == 0) {
+            throw new MemoException(MemoErrorCode.MEMO_NOT_FOUND);
         }
     }
 
@@ -85,7 +95,7 @@ public class ReviewServiceImpl implements ReviewService {
                 input.memoId(), input.title(), input.content(), input.excludedAnchors(), input.resolvedGaps());
 
         try {
-            return reviewWriter.saveRerun(input.memoId(), reviewId, input.content(), drafts, reviewProperties.getMaxFindings());
+            return reviewWriter.saveRerun(input.memoId(), input.stopGeneration(), reviewId, input.content(), drafts, reviewProperties.getMaxFindings());
         } catch (DataIntegrityViolationException e) {
             throw toInProgressIfVersionConflict(e);
         }

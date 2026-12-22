@@ -3,10 +3,9 @@ package org.project.domain.review.ai.dto;
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 
 // AI가 돌려준 빈틈 하나(검증 전).
-// 유형도 문자열로 받는다: AI가 모르는 값을 주면 파싱 전체가 실패하지 않고 그 카드만 버리기 위해서
 // 필드 설명은 응답 스키마에 실려 Gemini가 각 칸을 쓸 때 규칙을 바로 옆에서 보게 한다
 public record FindingDraft(
-        @JsonPropertyDescription("질문이 묻는 것으로 정한다. 이유·기준이면 CRITERIA, 맡거나 영향받는 사람이면 STAKEHOLDER, 계획대로 안 될 때면 EDGE_CASE")
+        @JsonPropertyDescription("질문에 맞게 직접 정한 한글 유형명. 한글과 공백만 20자 이내")
         String category,
 
         @JsonPropertyDescription("anchorText가 속한 소제목을 본문 표기 그대로. 없으면 빈 문자열")

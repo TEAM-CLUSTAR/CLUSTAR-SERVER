@@ -14,7 +14,7 @@ public record AnswerResponse(
         @Schema(description = "방금 저장된 내 답")
         ReviewMessageResponse answer,
 
-        @Schema(description = "AI 후속 질문. 첫 답일 때만 있고, 두 번째 답부터(또는 생성 실패 시)는 null → 프론트가 고정 안내 문구를 보여준다",
+        @Schema(description = "첫 답은 후속 질문, 이후 답은 안내. 첫 답에서 null이면 후속 질문 재시도 가능",
                 nullable = true)
         ReviewMessageResponse aiMessage
 ) {

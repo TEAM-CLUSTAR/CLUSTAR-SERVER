@@ -54,8 +54,7 @@ public class ReviewAiClient {
     private final BeanOutputConverter<AnalysisResult> analysisConverter = new BeanOutputConverter<>(AnalysisResult.class);
     private final BeanOutputConverter<FollowUpResult> followUpConverter = new BeanOutputConverter<>(FollowUpResult.class);
     private final BeanOutputConverter<RefineResult> refineConverter = new BeanOutputConverter<>(RefineResult.class);
-    // 분석 응답 스키마. 유형을 세 값으로 묶어 Gemini가 스키마 밖의 유형을 만들지 못하게 한다
-    private final String analysisSchema = AnalysisSchema.withCategoryEnum(analysisConverter.getJsonSchema());
+    private final String analysisSchema = AnalysisSchema.forGemini(analysisConverter.getJsonSchema());
 
     // 실패하거나 JSON이 깨지면 1초 → 2초 간격으로 최대 3번 시도한다(기존 RAG 생성과 같은 정책)
     @Retryable(maxAttempts = 3, backoff = @Backoff(delay = 1000, multiplier = 2))

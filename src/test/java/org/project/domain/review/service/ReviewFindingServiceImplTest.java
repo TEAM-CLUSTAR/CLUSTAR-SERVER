@@ -76,14 +76,38 @@ class ReviewFindingServiceImplTest {
         }
 
         @Test
-        @DisplayName("두 번째 답부터는 AI를 부르지 않고 aiMessage가 null이다")
+        void retryUsesStoredAnswerAndReturnsQuestion() {
+            FollowUpInput input = followUpInput("첫 답");
+            when(reviewWriter.prepareFollowUp(USER_ID, REVIEW_ID, FINDING_ID)).thenReturn(input);
+            when(reviewAiClient.followUp(input)).thenReturn("왜인가요?");
+            when(reviewWriter.saveAiMessage(FINDING_ID, "왜인가요?"))
+                    .thenReturn(message(502L, ReviewMessageRole.AI, "왜인가요?"));
+
+            assertThat(findingService.retryFollowUp(USER_ID, REVIEW_ID, FINDING_ID).aiMessage().messageId()).isEqualTo(502L);
+            verify(reviewWriter, never()).saveAnswer(anyLong(), anyLong(), anyLong(), any());
+        }
+
+        @Test
+        void retryFailurePropagatesWithoutSaving() {
+            FollowUpInput input = followUpInput("첫 답");
+            when(reviewWriter.prepareFollowUp(USER_ID, REVIEW_ID, FINDING_ID)).thenReturn(input);
+            when(reviewAiClient.followUp(input)).thenThrow(new ReviewException(ReviewErrorCode.REVIEW_AI_FAILED));
+
+            assertThatThrownBy(() -> findingService.retryFollowUp(USER_ID, REVIEW_ID, FINDING_ID))
+                    .extracting("errorCode").isEqualTo(ReviewErrorCode.REVIEW_AI_FAILED);
+            verify(reviewWriter, never()).saveAiMessage(anyLong(), any());
+        }
+
+        @Test
+        @DisplayName("두 번째 답부터는 AI를 부르지 않고 반영 안내를 돌려준다")
         void laterAnswer_noAiCall() {
             when(reviewWriter.saveAnswer(USER_ID, REVIEW_ID, FINDING_ID, "둘째 답"))
                     .thenReturn(new SavedAnswer(message(503L, ReviewMessageRole.USER, "둘째 답"), FindingStatus.ANSWERING, null));
 
             AnswerResponse response = findingService.answer(USER_ID, REVIEW_ID, FINDING_ID, "둘째 답");
 
-            assertThat(response.aiMessage()).isNull();
+            assertThat(response.aiMessage().content()).contains("[반영하기]");
+            assertThat(response.aiMessage().messageId()).isNull();
             verify(reviewAiClient, never()).followUp(any());
         }
 
@@ -150,6 +174,7 @@ class ReviewFindingServiceImplTest {
 
             assertThat(response.findingId()).isEqualTo(FINDING_ID);
             assertThat(response.refinedText()).isEqualTo("선정 기준: 1~2학년이 많이 사기 때문이다.");
+            assertThat(response.aiMessage().content()).contains("2. 타깃", "[넣기]");
             assertThat(response.rawText()).isEqualTo("음 1~2학년이 많이 사서");
         }
 
@@ -175,7 +200,7 @@ class ReviewFindingServiceImplTest {
         @Test
         @DisplayName("다듬은 문장은 앞뒤 공백을 다듬어 저장 쪽에 넘긴다")
         void refined_trimsAndDelegates() {
-            ApplyResponse saved = new ApplyResponse(3L, "본문", null, null);
+            ApplyResponse saved = new ApplyResponse(3L, "본문", null, null, null);
             when(reviewWriter.apply(USER_ID, REVIEW_ID, FINDING_ID, ApplyType.REFINED, "선정 기준: 많이 사기 때문이다."))
                     .thenReturn(saved);
 
@@ -196,7 +221,7 @@ class ReviewFindingServiceImplTest {
         @Test
         @DisplayName("원문 그대로 넣기는 text 없이도 저장 쪽에 넘긴다")
         void raw_withoutText() {
-            ApplyResponse saved = new ApplyResponse(3L, "본문", null, null);
+            ApplyResponse saved = new ApplyResponse(3L, "본문", null, null, null);
             when(reviewWriter.apply(USER_ID, REVIEW_ID, FINDING_ID, ApplyType.RAW, null)).thenReturn(saved);
 
             assertThat(findingService.apply(USER_ID, REVIEW_ID, FINDING_ID, ApplyType.RAW, null)).isSameAs(saved);

@@ -6,12 +6,12 @@ import org.project.domain.review.entity.ReviewMessageRole;
 
 import java.time.LocalDateTime;
 
-@Schema(requiredProperties = {"messageId", "role", "content", "createdAt"})
+@Schema(requiredProperties = {"role", "content", "createdAt"})
 public record ReviewMessageResponse(
-        @Schema(description = "대화 ID")
+        @Schema(description = "대화 ID. 저장하지 않는 안내는 null", nullable = true)
         Long messageId,
 
-        @Schema(description = "USER: 사용자의 답 / AI: AI 후속 질문")
+        @Schema(description = "USER: 사용자의 답 / AI: AI 후속 질문 또는 안내")
         ReviewMessageRole role,
 
         @Schema(description = "내용")
@@ -20,6 +20,10 @@ public record ReviewMessageResponse(
         @Schema(description = "작성 시각")
         LocalDateTime createdAt
 ) {
+    public static ReviewMessageResponse guide(String content) {
+        return new ReviewMessageResponse(null, ReviewMessageRole.AI, content, LocalDateTime.now());
+    }
+
     public static ReviewMessageResponse from(ReviewMessage message) {
         return new ReviewMessageResponse(
                 message.getId(),

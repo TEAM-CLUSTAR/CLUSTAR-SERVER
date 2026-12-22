@@ -119,6 +119,7 @@ public enum SwaggerResponseDescription {
             MemoErrorCode.MEMO_NOT_FOUND,
             MemoErrorCode.FORBIDDEN_MEMO,
             ReviewErrorCode.CONTENT_TOO_SHORT,
+            ReviewErrorCode.REVIEW_STOPPED,
             ReviewErrorCode.REVIEW_ALREADY_IN_PROGRESS,
             ReviewErrorCode.REVIEW_AI_FAILED,
             ReviewErrorCode.MEMO_IN_TRASH
@@ -140,6 +141,17 @@ public enum SwaggerResponseDescription {
             ReviewErrorCode.ANSWER_REQUIRED,
             ReviewErrorCode.REVIEW_AI_FAILED
     ))),
+    UNDO_FINDING(new LinkedHashSet<>(Set.of(
+            MemoErrorCode.MEMO_NOT_FOUND, MemoErrorCode.FORBIDDEN_MEMO,
+            ReviewErrorCode.REVIEW_NOT_FOUND, ReviewErrorCode.FINDING_NOT_FOUND,
+            ReviewErrorCode.UNDO_CONFLICT
+    ))),
+    RETRY_FOLLOW_UP(new LinkedHashSet<>(Set.of(
+            MemoErrorCode.MEMO_NOT_FOUND, MemoErrorCode.FORBIDDEN_MEMO,
+            ReviewErrorCode.REVIEW_NOT_FOUND, ReviewErrorCode.FINDING_NOT_FOUND,
+            ReviewErrorCode.FINDING_ALREADY_APPLIED, ReviewErrorCode.FOLLOW_UP_UNAVAILABLE,
+            ReviewErrorCode.REVIEW_AI_FAILED
+    ))),
     APPLY_FINDING(new LinkedHashSet<>(Set.of(
             MemoErrorCode.MEMO_NOT_FOUND,
             MemoErrorCode.FORBIDDEN_MEMO,
@@ -155,6 +167,7 @@ public enum SwaggerResponseDescription {
             MemoErrorCode.FORBIDDEN_MEMO,
             ReviewErrorCode.REVIEW_NOT_FOUND,
             ReviewErrorCode.CONTENT_TOO_SHORT,
+            ReviewErrorCode.REVIEW_STOPPED,
             ReviewErrorCode.REVIEW_ALREADY_IN_PROGRESS,
             ReviewErrorCode.REVIEW_AI_FAILED,
             ReviewErrorCode.MEMO_IN_TRASH

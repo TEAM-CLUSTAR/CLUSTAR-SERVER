@@ -47,7 +47,7 @@ import static org.mockito.Mockito.verify;
 class ReviewAiClientTest {
 
     private static final String VALID_JSON = """
-            {"findings":[{"category":"CRITERIA","sectionLabel":"2. 타깃",
+            {"findings":[{"category":"판단 기준","sectionLabel":"2. 타깃",
             "anchorText":"전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.",
             "title":"타깃 학년을 고른 기준이 없어요","reason":"짚은 곳","evidence":"근거",
             "question":"여러 학년 중 1~2학년을 주 사용자로 고른 기준은 무엇인가요?"}]}
@@ -74,7 +74,7 @@ class ReviewAiClientTest {
         AnalysisResult result = reviewAiClient.analyze(3L, "전공책 중고거래 기획서", "본문 내용", List.of(), List.of());
 
         assertThat(result.findings()).hasSize(1);
-        assertThat(result.findings().get(0).category()).isEqualTo("CRITERIA");
+        assertThat(result.findings().get(0).category()).isEqualTo("판단 기준");
         assertThat(result.findings().get(0).anchorText()).isEqualTo("전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.");
 
         Prompt prompt = chatModel.lastPrompt();
@@ -99,14 +99,14 @@ class ReviewAiClientTest {
     }
 
     @Test
-    @DisplayName("분석 호출은 유형을 세 값으로 묶은 응답 스키마를 함께 보내고, Gemini 스키마로 읽힌다")
-    void analyze_sendsSchemaWithCategoryEnum() {
+    @DisplayName("분석 호출은 한글 유형을 자유롭게 생성하는 응답 스키마를 함께 보내고, Gemini 스키마로 읽힌다")
+    void analyze_sendsSchemaWithoutCategoryEnum() {
         chatModel.respond(VALID_JSON);
 
         reviewAiClient.analyze(3L, "제목", "본문", List.of(), List.of());
 
         String schema = ((GoogleGenAiChatOptions) chatModel.lastPrompt().getOptions()).getResponseSchema();
-        assertThat(schema).contains("\"enum\":[\"CRITERIA\",\"STAKEHOLDER\",\"EDGE_CASE\"]").doesNotContain("$schema");
+        assertThat(schema).contains("한글 유형명").doesNotContain("$schema", "\"enum\"");
         // 필드별 규칙이 스키마 설명으로 실린다
         assertThat(schema).contains("'~습니다'는 쓰지 않는다", "계획이나 해결책을 요구하지 않는다");
         assertThat(com.google.genai.types.Schema.fromJson(schema).properties()).isPresent();

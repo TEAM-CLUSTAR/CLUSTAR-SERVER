@@ -14,7 +14,6 @@ import org.project.domain.review.ai.dto.RefineInput;
 import org.project.domain.review.dto.response.FindingResponse;
 import org.project.domain.review.dto.response.ReviewMessageResponse;
 import org.project.domain.review.dto.response.ReviewResponse;
-import org.project.domain.review.entity.FindingCategory;
 import org.project.domain.review.entity.FindingStatus;
 import org.project.domain.review.entity.Review;
 import org.project.domain.review.entity.ReviewFinding;
@@ -67,11 +66,40 @@ class ReviewWriterTest {
     private UserRepository userRepository;
 
     @Test
+    void stopRejectsLateAnalysisButAllowsNewStart() {
+        Memo memo = saveMemo();
+        assertThat(reviewRepository.stopAnalysis(memo.getId(), memo.getUser().getId())).isOne();
+        assertThatThrownBy(() -> reviewWriter.saveNewReview(memo.getId(), 0L, "본문", List.of()))
+                .extracting("errorCode").isEqualTo(ReviewErrorCode.REVIEW_STOPPED);
+        assertThat(reviewRepository.findLatestVersion(memo.getId())).isEmpty();
+        assertThat(reviewWriter.saveNewReview(memo.getId(), 1L, "본문", List.of()).version()).isEqualTo(2);
+    }
+
+    @Test
+    void stoppedRerunKeepsActiveReview() {
+        ReviewFinding finding = saveActiveFinding();
+        Long memoId = memoIdOf(finding.getReview());
+        assertThat(reviewRepository.stopAnalysis(memoId, -1L)).isZero();
+        reviewRepository.stopAnalysis(memoId, userIdOf(finding));
+        assertThatThrownBy(() -> reviewWriter.saveRerun(memoId, 0L, reviewIdOf(finding), "본문", List.of(), 10))
+                .extracting("errorCode").isEqualTo(ReviewErrorCode.REVIEW_STOPPED);
+        assertThat(reviewRepository.findByMemoIdAndStatus(memoId, ReviewStatus.ACTIVE).orElseThrow().getId())
+                .isEqualTo(reviewIdOf(finding));
+    }
+
+    @Test
+    void legacyCategoryIsDisplayedInKorean() {
+        Review review = reviewRepository.save(Review.start(saveMemo(), 2, "본문"));
+        ReviewFinding legacy = ReviewFinding.create(review, 1, "CRITERIA", "", "본문", "제목", "이유", "근거", "질문");
+        assertThat(FindingResponse.of(legacy, List.of()).category()).isEqualTo("판단 기준");
+    }
+
+    @Test
     @DisplayName("처음 검토하면 v2로 저장하고, 본문 스냅샷과 번호 매긴 카드를 함께 저장한다")
     void firstReview_savesVersionTwoWithNumberedFindings() {
         Memo memo = saveMemo();
 
-        ReviewResponse response = reviewWriter.saveNewReview(memo.getId(), "분석한 본문", List.of(
+        ReviewResponse response = reviewWriter.saveNewReview(memo.getId(), 0L, "분석한 본문", List.of(
                 draft("첫 문장."), draft("둘째 문장.")
         ));
 
@@ -97,7 +125,7 @@ class ReviewWriterTest {
         ReflectionTestUtils.setField(ended, "status", ReviewStatus.ENDED);
         reviewRepository.save(ended);
 
-        ReviewResponse response = reviewWriter.saveNewReview(memo.getId(), "본문", List.of());
+        ReviewResponse response = reviewWriter.saveNewReview(memo.getId(), 0L, "본문", List.of());
 
         assertThat(response.version()).isEqualTo(4);
         assertThat(response.findings()).isEmpty();
@@ -109,7 +137,7 @@ class ReviewWriterTest {
         Memo memo = saveMemo();
         reviewRepository.save(Review.start(memo, 2, "본문"));
 
-        assertThatThrownBy(() -> reviewWriter.saveNewReview(memo.getId(), "본문", List.of()))
+        assertThatThrownBy(() -> reviewWriter.saveNewReview(memo.getId(), 0L, "본문", List.of()))
                 .isInstanceOf(ReviewException.class)
                 .extracting("errorCode")
                 .isEqualTo(ReviewErrorCode.REVIEW_ALREADY_IN_PROGRESS);
@@ -121,7 +149,7 @@ class ReviewWriterTest {
         Memo memo = saveMemo();
         memoRepository.moveToTrash(memo.getId(), LocalDateTime.now());
 
-        assertThatThrownBy(() -> reviewWriter.saveNewReview(memo.getId(), "본문", List.of(draft("첫 문장."))))
+        assertThatThrownBy(() -> reviewWriter.saveNewReview(memo.getId(), 0L, "본문", List.of(draft("첫 문장."))))
                 .isInstanceOf(ReviewException.class)
                 .extracting("errorCode")
                 .isEqualTo(ReviewErrorCode.MEMO_IN_TRASH);
@@ -171,11 +199,19 @@ class ReviewWriterTest {
         @DisplayName("AI 후속 질문을 대화에 저장한다")
         void saveAiMessage() {
             ReviewFinding finding = saveActiveFinding();
+            reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "첫 답");
+            assertThat(reviewWriter.prepareFollowUp(userIdOf(finding), reviewIdOf(finding), finding.getId()).answer())
+                    .isEqualTo("첫 답");
 
             ReviewMessageResponse message = reviewWriter.saveAiMessage(finding.getId(), "후속 질문?");
 
             assertThat(message.role()).isEqualTo(ReviewMessageRole.AI);
             assertThat(message.content()).isEqualTo("후속 질문?");
+            assertThat(reviewWriter.saveAiMessage(finding.getId(), "늦은 질문?")).isNull();
+            assertThatThrownBy(() -> reviewWriter.prepareFollowUp(userIdOf(finding), reviewIdOf(finding), finding.getId()))
+                    .extracting("errorCode").isEqualTo(ReviewErrorCode.FOLLOW_UP_UNAVAILABLE);
+            assertThat(messageRepository.findByFindingIdInOrderByIdAsc(List.of(finding.getId())))
+                    .extracting(ReviewMessage::getContent).containsExactly("첫 답", "후속 질문?");
         }
 
         @Test
@@ -429,6 +465,40 @@ class ReviewWriterTest {
                     .isEqualTo(ReviewErrorCode.FINDING_ALREADY_APPLIED);
         }
 
+        @Test
+        void undoPreservesAnswersAndOtherEdits() {
+            ReviewFinding finding = saveFindingInMemo(CONTENT);
+            answer(finding);
+            Long userId = userIdOf(finding);
+            Long reviewId = reviewIdOf(finding);
+            ApplyResponse applied = reviewWriter.apply(userId, reviewId, finding.getId(), ApplyType.REFINED, "첫 줄\n둘째 줄");
+            assertThat(applied.aiMessage().content()).startsWith("본문에 넣었어요.");
+            Memo memo = finding.getReview().getMemo();
+            memo.update(memo.getTitle(), applied.content() + "\n직접 추가");
+            ApplyResponse undone = reviewWriter.undo(userId, reviewId, finding.getId());
+            assertThat(undone.content()).isEqualTo(CONTENT + "\n직접 추가");
+            assertThat(undone.finding().status()).isEqualTo(FindingStatus.ANSWERING);
+            assertThat(undone.finding().appliedText()).isNull();
+            assertThat(undone.aiMessage()).isNull();
+            assertThat(events.stream(MemoTextUpdatedEvent.class)).hasSize(2);
+            assertThat(reviewWriter.prepareRefine(userId, reviewId, finding.getId()).rawText()).isEqualTo("내 답");
+            assertThatThrownBy(() -> reviewWriter.undo(userId, reviewId, finding.getId()))
+                    .extracting("errorCode").isEqualTo(ReviewErrorCode.UNDO_CONFLICT);
+        }
+
+        @Test
+        void undoRejectsEditedLine() {
+            ReviewFinding finding = saveFindingInMemo(CONTENT);
+            answer(finding);
+            ApplyResponse applied = reviewWriter.apply(userIdOf(finding), reviewIdOf(finding), finding.getId(), ApplyType.RAW, null);
+            Memo memo = finding.getReview().getMemo();
+            memo.update(memo.getTitle(), applied.content().replace("내 답", "내 답 수정"));
+            assertThatThrownBy(() -> reviewWriter.undo(userIdOf(finding), reviewIdOf(finding), finding.getId()))
+                    .extracting("errorCode").isEqualTo(ReviewErrorCode.UNDO_CONFLICT);
+            assertThat(memo.getContent()).contains("내 답 수정");
+            assertThat(finding.isApplied()).isTrue();
+        }
+
         private void answer(ReviewFinding finding) {
             messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.USER, "내 답"));
         }
@@ -437,7 +507,7 @@ class ReviewWriterTest {
             User user = userRepository.save(User.createSocialUser("test@test.com", "테스터", null, "google"));
             Memo memo = memoRepository.save(Memo.createMemo("전공책 중고거래 기획서", content, user));
             Review review = reviewRepository.save(Review.start(memo, 2, content));
-            return findingRepository.save(ReviewFinding.create(review, 1, FindingCategory.CRITERIA, "2. 타깃",
+            return findingRepository.save(ReviewFinding.create(review, 1, "판단 기준", "2. 타깃",
                     ANCHOR, "제목", "짚은 곳", "근거", "질문"));
         }
     }
@@ -511,7 +581,7 @@ class ReviewWriterTest {
         void save_createsNextVersion() {
             givenVersionTwo();
 
-            ReviewResponse response = reviewWriter.saveRerun(memoIdOf(oldReview), oldReview.getId(), CONTENT,
+            ReviewResponse response = reviewWriter.saveRerun(memoIdOf(oldReview), 0L, oldReview.getId(), CONTENT,
                     List.of(draft(D), draft(B)), 10);
 
             assertThat(response.version()).isEqualTo(3);
@@ -540,7 +610,7 @@ class ReviewWriterTest {
         void save_respectsMaxFindings() {
             givenVersionTwo();
 
-            ReviewResponse response = reviewWriter.saveRerun(memoIdOf(oldReview), oldReview.getId(), CONTENT, List.of(draft(D)), 2);
+            ReviewResponse response = reviewWriter.saveRerun(memoIdOf(oldReview), 0L, oldReview.getId(), CONTENT, List.of(draft(D)), 2);
 
             assertThat(response.findings()).extracting(FindingResponse::anchorText).containsExactly(B, C);
         }
@@ -551,7 +621,7 @@ class ReviewWriterTest {
             givenVersionTwo();
             oldReview.end();
 
-            assertThatThrownBy(() -> reviewWriter.saveRerun(memoIdOf(oldReview), oldReview.getId(), CONTENT, List.of(), 10))
+            assertThatThrownBy(() -> reviewWriter.saveRerun(memoIdOf(oldReview), 0L, oldReview.getId(), CONTENT, List.of(), 10))
                     .isInstanceOf(ReviewException.class)
                     .extracting("errorCode")
                     .isEqualTo(ReviewErrorCode.REVIEW_NOT_FOUND);
@@ -568,7 +638,7 @@ class ReviewWriterTest {
             Long memoId = memoIdOf(oldReview);
             memoRepository.moveToTrash(memoId, LocalDateTime.now());
 
-            assertThatThrownBy(() -> reviewWriter.saveRerun(memoId, oldReview.getId(), CONTENT, List.of(draft(D)), 10))
+            assertThatThrownBy(() -> reviewWriter.saveRerun(memoId, 0L, oldReview.getId(), CONTENT, List.of(draft(D)), 10))
                     .isInstanceOf(ReviewException.class)
                     .extracting("errorCode")
                     .isEqualTo(ReviewErrorCode.MEMO_IN_TRASH);
@@ -577,14 +647,14 @@ class ReviewWriterTest {
         }
 
         private ReviewFinding finding(Review review, int number, String anchor) {
-            return ReviewFinding.create(review, number, FindingCategory.CRITERIA, "2. 타깃",
+            return ReviewFinding.create(review, number, "판단 기준", "2. 타깃",
                     anchor, "제목 " + number, "짚은 곳", "근거", "질문");
         }
     }
 
     private ReviewFinding saveActiveFinding() {
         Review review = reviewRepository.save(Review.start(saveMemo(), 2, "본문"));
-        return findingRepository.save(ReviewFinding.create(review, 1, FindingCategory.CRITERIA, "2. 타깃",
+        return findingRepository.save(ReviewFinding.create(review, 1, "판단 기준", "2. 타깃",
                 "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.", "제목", "짚은 곳", "근거", "질문"));
     }
 
@@ -606,7 +676,7 @@ class ReviewWriterTest {
     }
 
     private ValidFindingDraft draft(String anchorText) {
-        return new ValidFindingDraft(FindingCategory.CRITERIA, "2. 타깃", anchorText,
+        return new ValidFindingDraft("판단 기준", "2. 타깃", anchorText,
                 "제목", "짚은 곳", "근거", "질문");
     }
 }

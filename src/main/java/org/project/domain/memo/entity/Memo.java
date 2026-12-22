@@ -36,6 +36,14 @@ public class Memo extends BaseEntity {
     @Column(name = "content", nullable = false, columnDefinition = "TEXT")
     private String content;
 
+    // 검토 중지 시에만 증가한다. 기존 메모의 null은 0으로 취급한다.
+    @Column(name = "review_stop_generation")
+    private Long reviewStopGeneration;
+
+    public long getReviewStopGeneration() {
+        return reviewStopGeneration == null ? 0L : reviewStopGeneration;
+    }
+
     @Column(name = "is_pinned", nullable = false)
     @Builder.Default
     private Boolean isPinned = false;

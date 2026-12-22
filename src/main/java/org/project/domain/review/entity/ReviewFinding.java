@@ -39,9 +39,8 @@ public class ReviewFinding extends BaseEntity {
     @Column(name = "finding_number", nullable = false)
     private int number;
 
-    @Enumerated(EnumType.STRING)
     @Column(name = "category", nullable = false)
-    private FindingCategory category;
+    private String category;
 
     // 위치. 예: "2. 타깃"
     @Column(name = "section_label", columnDefinition = "TEXT")
@@ -77,7 +76,7 @@ public class ReviewFinding extends BaseEntity {
     public static ReviewFinding create(
             Review review,
             int number,
-            FindingCategory category,
+            String category,
             String sectionLabel,
             String anchorText,
             String title,
@@ -116,6 +115,21 @@ public class ReviewFinding extends BaseEntity {
     public void apply(String appliedText) {
         this.status = FindingStatus.APPLIED;
         this.appliedText = appliedText;
+    }
+
+    public void undoApply() {
+        this.appliedText = null;
+        markAnswering();
+    }
+
+    // 기존 검토에 저장된 유형 코드도 새 카드와 동일한 형태로 표시한다.
+    public String getCategory() {
+        return switch (category) {
+            case "CRITERIA" -> "판단 기준";
+            case "STAKEHOLDER" -> "빠진 사람";
+            case "EDGE_CASE" -> "예외 상황";
+            default -> category;
+        };
     }
 
     public boolean isApplied() {

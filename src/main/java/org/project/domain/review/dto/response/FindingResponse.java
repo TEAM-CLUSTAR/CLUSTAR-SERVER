@@ -1,7 +1,6 @@
 package org.project.domain.review.dto.response;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import org.project.domain.review.entity.FindingCategory;
 import org.project.domain.review.entity.FindingStatus;
 import org.project.domain.review.entity.ReviewFinding;
 
@@ -16,8 +15,8 @@ public record FindingResponse(
         @Schema(description = "본문 마커와 카드를 잇는 번호(1부터, 본문 순서)")
         int number,
 
-        @Schema(description = "유형. CRITERIA: 판단 기준 / STAKEHOLDER: 빠진 사람 / EDGE_CASE: 예외 상황")
-        FindingCategory category,
+        @Schema(description = "AI가 질문에 맞게 정한 한글 유형명. 예: 판단 기준, 실행 순서")
+        String category,
 
         @Schema(description = "위치(섹션 제목). 예: 2. 타깃")
         String sectionLabel,

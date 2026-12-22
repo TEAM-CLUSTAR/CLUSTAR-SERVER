@@ -12,6 +12,9 @@ public record RefineResponse(
         String refinedText,
 
         @Schema(description = "내 답 원문(보낸 순서대로 줄바꿈). '원문 비교'에 보여준다")
-        String rawText
+        String rawText,
+
+        @Schema(description = "다듬은 문장 미리보기 안내")
+        ReviewMessageResponse aiMessage
 ) {
 }

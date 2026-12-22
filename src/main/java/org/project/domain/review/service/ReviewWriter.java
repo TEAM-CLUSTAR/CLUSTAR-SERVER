@@ -62,6 +62,7 @@ public class ReviewWriter {
     // 사용자 답을 저장하고 카드를 '답하는 중'으로 바꾼다.
     // 첫 답이면 후속 질문에 쓸 재료를 함께 돌려준다(AI 호출은 트랜잭션 밖에서 한다)
     public SavedAnswer saveAnswer(Long userId, Long reviewId, Long findingId, String content) {
+        lockFinding(findingId);
         ReviewFinding finding = getAnswerableFinding(userId, reviewId, findingId);
         boolean firstAnswer = messageRepository.countByFindingIdAndRole(findingId, ReviewMessageRole.USER) == 0;
 
@@ -70,6 +71,16 @@ public class ReviewWriter {
 
         FollowUpInput followUpInput = firstAnswer ? toFollowUpInput(finding, content) : null;
         return new SavedAnswer(ReviewMessageResponse.from(answer), finding.getStatus(), followUpInput);
+    }
+
+    @Transactional(readOnly = true)
+    public FollowUpInput prepareFollowUp(Long userId, Long reviewId, Long findingId) {
+        ReviewFinding finding = getAnswerableFinding(userId, reviewId, findingId);
+        List<ReviewMessage> messages = messageRepository.findByFindingIdInOrderByIdAsc(List.of(findingId));
+        if (messages.size() != 1 || messages.get(0).getRole() != ReviewMessageRole.USER) {
+            throw new ReviewException(ReviewErrorCode.FOLLOW_UP_UNAVAILABLE);
+        }
+        return toFollowUpInput(finding, messages.get(0).getContent());
     }
 
     // 다듬기 재료를 모은다(쓰기 없음). 대화를 순서대로 보며 AI 후속 질문이 나오면 새 질문으로 넘기고,
@@ -108,14 +119,17 @@ public class ReviewWriter {
 
     // 질문을 만드는 몇 초 사이 카드를 반영했거나 검토가 끝났으면(종료·다시 검토) 답할 곳이 없으니 저장하지 않고 null
     public ReviewMessageResponse saveAiMessage(Long findingId, String content) {
-        findingRepository.lockById(findingId)
-                .orElseThrow(() -> new ReviewException(ReviewErrorCode.FINDING_NOT_FOUND));
+        lockFinding(findingId);
         ReviewFinding finding = findingRepository.findById(findingId)
                 .orElseThrow(() -> new ReviewException(ReviewErrorCode.FINDING_NOT_FOUND));
         // 같은 요청에서 답을 저장할 때 읽어 둔 카드·검토가 캐시에 남아 있으므로(open-in-view) DB에서 다시 읽는다
         entityManager.refresh(finding);
         entityManager.refresh(finding.getReview());
-        if (!finding.getReview().isActive() || finding.isApplied()) {
+        Memo memo = finding.getReview().getMemo();
+        entityManager.refresh(memo);
+        if (!finding.getReview().isActive() || finding.isApplied() || Boolean.TRUE.equals(memo.getIsDeleted())
+                || messageRepository.countByFindingIdAndRole(findingId, ReviewMessageRole.AI) != 0
+                || messageRepository.countByFindingIdAndRole(findingId, ReviewMessageRole.USER) != 1) {
             return null;
         }
         return ReviewMessageResponse.from(messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.AI, content)));
@@ -124,13 +138,11 @@ public class ReviewWriter {
     // 짚은 문장 다음 줄에 반영 문장을 넣고 카드를 '반영됨'으로 바꾼다. 재임베딩 이벤트도 낸다.
     // 같은 카드를 두 번 반영하지 않도록 카드 행을, 같은 메모에 동시에 반영해도 본문이 덮어써지지 않도록 메모 행을 잠근다
     public ApplyResponse apply(Long userId, Long reviewId, Long findingId, ApplyType type, String text) {
-        // 잠근 뒤에 읽어야 다른 요청이 바꾼 최신 상태를 본다: 카드 잠금 → 카드 읽기 → 메모 잠금 → 메모 읽기
-        findingRepository.lockById(findingId)
-                .orElseThrow(() -> new ReviewException(ReviewErrorCode.FINDING_NOT_FOUND));
-        ReviewFinding finding = findInReview(findingRepository.findById(findingId), reviewId);
-        lockMemo(finding.getReview().getMemo().getId());
+        ReviewFinding finding = lockForEdit(userId, reviewId, findingId);
         Memo memo = finding.getReview().getMemo();
-        validateAnswerable(finding, memo, userId);
+        if (finding.isApplied()) {
+            throw new ReviewException(ReviewErrorCode.FINDING_ALREADY_APPLIED);
+        }
         // 다듬은 문장이든 원문이든 내 답이 1개 이상 있어야 반영할 수 있다(API를 바로 불러도 막힌다)
         if (messageRepository.countByFindingIdAndRole(findingId, ReviewMessageRole.USER) == 0) {
             throw new ReviewException(ReviewErrorCode.ANSWER_REQUIRED);
@@ -140,8 +152,44 @@ public class ReviewWriter {
         String newContent = AppliedTextInserter.insertAfterAnchorLine(memo.getContent(), finding.getSectionLabel(), finding.getAnchorText(), appliedText)
                 .orElseThrow(() -> new ReviewException(ReviewErrorCode.ANCHOR_NOT_FOUND));
 
-        memo.update(memo.getTitle(), newContent);
         finding.apply(appliedText);
+        return updateContent(userId, finding, newContent);
+    }
+
+    public ApplyResponse undo(Long userId, Long reviewId, Long findingId) {
+        ReviewFinding finding = lockForEdit(userId, reviewId, findingId);
+        if (!finding.isApplied()) {
+            throw new ReviewException(ReviewErrorCode.UNDO_CONFLICT);
+        }
+        String content = finding.getReview().getMemo().getContent();
+        String restored = AppliedTextInserter.removeAfterAnchorLine(content, finding.getSectionLabel(),
+                        finding.getAnchorText(), finding.getAppliedText())
+                .orElseThrow(() -> new ReviewException(ReviewErrorCode.UNDO_CONFLICT));
+        finding.undoApply();
+        return updateContent(userId, finding, restored);
+    }
+
+    private void lockFinding(Long findingId) {
+        findingRepository.lockById(findingId)
+                .orElseThrow(() -> new ReviewException(ReviewErrorCode.FINDING_NOT_FOUND));
+    }
+
+    private ReviewFinding lockForEdit(Long userId, Long reviewId, Long findingId) {
+        lockFinding(findingId);
+        ReviewFinding finding = findInReview(findingRepository.findById(findingId), reviewId);
+        Review review = finding.getReview();
+        lockMemo(review.getMemo().getId());
+        entityManager.refresh(review);
+        if (!review.isActive()) {
+            throw new ReviewException(ReviewErrorCode.REVIEW_NOT_FOUND);
+        }
+        validateMyMemo(review.getMemo(), userId);
+        return finding;
+    }
+
+    private ApplyResponse updateContent(Long userId, ReviewFinding finding, String newContent) {
+        Memo memo = finding.getReview().getMemo();
+        memo.update(memo.getTitle(), newContent);
         // updatedAt을 응답에 담기 위해 flush(기존 메모 수정 API와 같은 방식)
         memoRepository.flush();
         // 검색·추천이 새 본문을 보도록 기존 재임베딩 리스너에 맡긴다(커밋 후 비동기)
@@ -158,16 +206,20 @@ public class ReviewWriter {
     }
 
     // 검토 저장용 메모 잠금. 잠근 시점의 휴지통 여부를 DB에서 바로 읽는다(먼저 읽어 둔 엔티티는 옛 상태일 수 있다)
-    private void lockLiveMemo(Long memoId) {
+    private void lockLiveMemo(Long memoId, long stopGeneration) {
         List<?> rows = entityManager
-                .createNativeQuery("SELECT is_deleted FROM memo WHERE memo_id = :memoId FOR UPDATE")
+                .createNativeQuery("SELECT is_deleted, coalesce(review_stop_generation, 0) FROM memo WHERE memo_id = :memoId FOR UPDATE")
                 .setParameter("memoId", memoId)
                 .getResultList();
         if (rows.isEmpty()) {
             throw new MemoException(MemoErrorCode.MEMO_NOT_FOUND);
         }
-        if (Boolean.TRUE.equals(rows.get(0))) {
+        Object[] row = (Object[]) rows.get(0);
+        if (Boolean.TRUE.equals(row[0])) {
             throw new ReviewException(ReviewErrorCode.MEMO_IN_TRASH);
+        }
+        if (((Number) row[1]).longValue() != stopGeneration) {
+            throw new ReviewException(ReviewErrorCode.REVIEW_STOPPED);
         }
     }
 
@@ -218,10 +270,10 @@ public class ReviewWriter {
         );
     }
 
-    public ReviewResponse saveNewReview(Long memoId, String content, List<ValidFindingDraft> drafts) {
+    public ReviewResponse saveNewReview(Long memoId, long stopGeneration, String content, List<ValidFindingDraft> drafts) {
         // AI가 분석하는 사이 다른 요청이 먼저 저장했거나 메모가 휴지통으로 갔을 수 있다.
         // 메모를 잠근 뒤 다시 확인해야, 동시에 들어온 요청이 둘 다 통과해 진행 중 검토가 2개 생기지 않는다
-        lockLiveMemo(memoId);
+        lockLiveMemo(memoId, stopGeneration);
         if (reviewRepository.findByMemoIdAndStatus(memoId, ReviewStatus.ACTIVE).isPresent()) {
             throw new ReviewException(ReviewErrorCode.REVIEW_ALREADY_IN_PROGRESS);
         }
@@ -268,15 +320,15 @@ public class ReviewWriter {
                 .findByReview_Memo_IdAndStatusOrderByIdAsc(memo.getId(), FindingStatus.APPLIED).stream()
                 .map(finding -> new ResolvedGap(finding.getTitle(), finding.getAnchorText(), finding.getAppliedText()))
                 .toList();
-        return new RerunInput(memo.getId(), memo.getTitle(), memo.getContent(), excludedAnchors, resolvedGaps);
+        return new RerunInput(memo.getId(), memo.getReviewStopGeneration(), memo.getTitle(), memo.getContent(), excludedAnchors, resolvedGaps);
     }
 
     // 다시 검토 저장: 지금 버전은 종료로 남기고 새 버전을 만든다.
     // 반영 안 한 카드는 대화째 새 버전으로 복사(AI 결과와 상관없이 항상 다시 나온다), AI가 찾은 새 빈틈은 추가.
     // 반영한 카드는 옮기지 않는다(그 문장은 이미 본문에 들어가 있다). 카드 번호는 본문 순서로 다시 매긴다
-    public ReviewResponse saveRerun(Long memoId, Long reviewId, String content, List<ValidFindingDraft> drafts, int maxFindings) {
+    public ReviewResponse saveRerun(Long memoId, long stopGeneration, Long reviewId, String content, List<ValidFindingDraft> drafts, int maxFindings) {
         // 메모를 먼저 잠그고 나서 검토·카드를 읽는다. 동시에 누른 다른 요청이 이미 끝낸 버전이면 여기서 걸러진다
-        lockLiveMemo(memoId);
+        lockLiveMemo(memoId, stopGeneration);
         Review previous = reviewRepository.findById(reviewId)
                 .orElseThrow(() -> new ReviewException(ReviewErrorCode.REVIEW_NOT_FOUND));
         // 요청 하나가 영속성 컨텍스트를 끝까지 쓰므로(open-in-view) 준비 단계에서 읽어 둔 옛 상태가 남아 있다. DB에서 다시 읽는다

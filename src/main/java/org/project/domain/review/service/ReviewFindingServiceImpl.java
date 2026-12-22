@@ -3,9 +3,11 @@ package org.project.domain.review.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.project.domain.review.ai.ReviewAiClient;
+import org.project.domain.review.ai.dto.FollowUpInput;
 import org.project.domain.review.ai.dto.RefineInput;
 import org.project.domain.review.dto.request.ApplyType;
 import org.project.domain.review.dto.response.ApplyResponse;
+import org.project.domain.review.dto.response.FollowUpResponse;
 import org.project.domain.review.dto.response.RefineResponse;
 import org.project.global.exception.errorcode.ReviewErrorCode;
 import org.project.domain.review.config.ReviewProperties;
@@ -36,10 +38,29 @@ public class ReviewFindingServiceImpl implements ReviewFindingService {
 
         SavedAnswer saved = reviewWriter.saveAnswer(userId, reviewId, findingId, content);
         ReviewMessageResponse aiMessage = saved.followUpInput() == null
-                ? null
+                ? ReviewMessageResponse.guide("더 떠오르는 게 있으면 이어서 적어 주세요. 다 적었으면 입력창 위 [반영하기]를 눌러 주세요. "
+                        + "여기 적은 내용만으로 문서 문장을 다듬어 드릴게요.")
                 : createFollowUp(findingId, saved);
 
         return new AnswerResponse(findingId, saved.status(), saved.answer(), aiMessage);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public FollowUpResponse retryFollowUp(Long userId, Long reviewId, Long findingId) {
+        FollowUpInput input = reviewWriter.prepareFollowUp(userId, reviewId, findingId);
+        String question = reviewAiClient.followUp(input);
+        ReviewMessageResponse message = reviewWriter.saveAiMessage(findingId, question);
+        if (message == null) {
+            throw new ReviewException(ReviewErrorCode.FOLLOW_UP_UNAVAILABLE);
+        }
+        return new FollowUpResponse(findingId, message);
+    }
+
+    @Override
+    @Transactional
+    public ApplyResponse undo(Long userId, Long reviewId, Long findingId) {
+        return reviewWriter.undo(userId, reviewId, findingId);
     }
 
     // 재료 준비(읽기 트랜잭션) → AI 다듬기(트랜잭션 밖). 미리보기는 저장하지 않는다(취소는 화면만 닫으면 끝)
@@ -48,7 +69,10 @@ public class ReviewFindingServiceImpl implements ReviewFindingService {
     public RefineResponse refine(Long userId, Long reviewId, Long findingId) {
         RefineInput input = reviewWriter.prepareRefine(userId, reviewId, findingId);
         String refinedText = reviewAiClient.refine(input);
-        return new RefineResponse(findingId, refinedText, input.rawText());
+        String section = input.sectionLabel();
+        String location = section == null || section.isBlank() ? "짚은 문장" : "본문 ‘" + section + "’";
+        return new RefineResponse(findingId, refinedText, input.rawText(), ReviewMessageResponse.guide(
+                "여기 적은 내용만으로 문서 문장을 다듬어 " + location + " 아래에 띄웠어요. 원문과 비교해 보고 [넣기]나 [취소]를 눌러 주세요."));
     }
 
     // REFINED는 미리보기에서 고친 문장을 받고(모두 지웠으면 400), RAW는 서버가 저장된 답으로 만든다
