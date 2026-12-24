@@ -293,6 +293,17 @@ class ReviewAiClientTest {
     }
 
     @Test
+    @DisplayName("다듬기: 숫자 사이의 기호만 바뀌어도(1~2 → 1.2) 고친 문장으로 본다")
+    void refine_keepsNumberSymbolChange() {
+        chatModel.respond(refineJson(true, TARGET.replace("1~2", "1.2"), ""));
+        RefineInput input = refineInput();
+        RefineInput answered = new RefineInput(input.memoId(), input.memoContent(), input.sectionLabel(), input.anchorText(),
+                List.of(new QuestionAnswers("질문", List.of("1.2학년으로 할게"))));
+
+        assertThat(reviewAiClient.refine(answered)).isEqualTo(TARGET.replace("1~2", "1.2"));
+    }
+
+    @Test
     @DisplayName("다듬기: 새로 붙인 목록 기호는 빼고, 여러 줄로 온 문장은 한 줄로 잇는다")
     void refine_removesListMarkerAndLineBreaks() {
         chatModel.respond(refineJson(true, "- 1~2학년 재학생을\\n주 사용자로 한다.", ""));

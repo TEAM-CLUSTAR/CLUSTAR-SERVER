@@ -73,7 +73,7 @@ public class ReviewFinding extends BaseEntity {
     @Column(name = "applied_text", columnDefinition = "TEXT")
     private String appliedText;
 
-    // appliedText의 첫 줄이 대신한 원래 문장(되돌릴 때 쓴다). 짚은 문장 아래에 넣기만 했으면 null
+    // appliedText의 첫 줄이 들어가기 전 그 줄 전체(되돌릴 때 쓴다). 짚은 문장 아래에 넣기만 했으면 null
     @Column(name = "replaced_text", columnDefinition = "TEXT")
     private String replacedText;
 

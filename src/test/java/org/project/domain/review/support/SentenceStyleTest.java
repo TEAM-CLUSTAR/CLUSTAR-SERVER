@@ -16,6 +16,11 @@ class SentenceStyleTest {
             "다시 제출할 수 있어요. | POLITE",
             "**픽업 완료**로 자동 변경한다.** | PLAIN",
             "지원자에게 우선 점수 줌 | MEMO",
+            "사전 동의 필요 | MEMO",
+            "빠른 검토가 중요 | MEMO",
+            "사전 동의가 필요해요. | POLITE",
+            "지원 대상이 아니다. | PLAIN",
+            "지원 대상이 아닙니다. | FORMAL",
             "기존 주문·결제 기능 (그대로 유지) | MEMO",
             "Volunteers are assigned in order. | OTHER_LANGUAGE"
     })

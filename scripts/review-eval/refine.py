@@ -1,5 +1,6 @@
 import json,random,sys,os,subprocess,re,xml.etree.ElementTree as ET
-DS='/Users/hyodongg/Downloads/빈틈_데이터/CLUSTAR_후속대화_데이터.jsonl'
+# 데이터셋 경로는 REVIEW_FOLLOWUP_DATASET 환경변수로 바꿀 수 있다
+DS=os.environ.get('REVIEW_FOLLOWUP_DATASET',os.path.expanduser('~/Downloads/빈틈_데이터/CLUSTAR_후속대화_데이터.jsonl'))
 R=[json.loads(l) for l in open(DS,encoding='utf8') if l.strip()]
 R=[r for r in R if r['doc_id'] not in('D02','D12','D17')]
 docs=sorted({r['doc_id'] for r in R}); random.Random(11).shuffle(docs); half=set(docs[:len(docs)//2])
@@ -18,7 +19,7 @@ if 'show' not in sys.argv:
     ids=pick(split=='dev',[('empty',8),('same',12),('changed',10)] if split=='dev' else [('empty',14),('same',20),('changed',16)])
     e.update(REVIEW_EVAL_TASK='refine',REVIEW_FOLLOWUP_SMOKE='true',REVIEW_EVAL_LABEL=label,REVIEW_EVAL_DATASET=DS,REVIEW_EVAL_ONLY=','.join(ids))
     r=subprocess.run(['./gradlew','test','--rerun','--tests','*ReviewFollowUpSmokeTest'],env=e,capture_output=True,text=True)
-    if r.returncode: print((r.stdout+r.stderr)[-3000:].replace(e['GOOGLE_AI_API_KEY'],'***'))
+    if r.returncode: sys.exit((r.stdout+r.stderr)[-3000:].replace(e['GOOGLE_AI_API_KEY'],'***'))
 O=json.load(open(f'build/review-smoke/{label}.json',encoding='utf8')); by={r['example_id']:r for r in R}
 def style(s):
     s=re.sub(r"[\s.*'\"’”)]+$",'',s)

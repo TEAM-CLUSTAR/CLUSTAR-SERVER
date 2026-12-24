@@ -191,8 +191,10 @@ public class ReviewAiClient {
         return (marker.find() ? marker.group() : "") + LIST_MARKER.matcher(oneLine(replacement)).replaceFirst("");
     }
 
+    // 숫자의 뜻을 바꾸는 기호(3~5, 3.5, -3, 10%)는 남긴다. 3-5와 3~5는 같은 범위로 본다
     private String lettersOnly(String text) {
-        return text.replaceAll("[^\\p{L}\\p{N}]", "");
+        return text.replaceAll("(?<=\\d)\\s*[~∼～〜–-]\\s*(?=\\d)", "~")
+                .replaceAll("(?<!\\d)[.~]|[.~](?!\\d)|-(?!\\d)|[^\\p{L}\\p{N}.~%-]", "");
     }
 
     private String oneLine(String text) {

@@ -175,7 +175,7 @@ public class ReviewWriter {
         AppliedTextInserter.Replaced replaced = AppliedTextInserter
                 .replaceAnchor(memo.getContent(), finding.getSectionLabel(), finding.getAnchorText(), text)
                 .orElseThrow(() -> new ReviewException(ReviewErrorCode.ANCHOR_NOT_FOUND));
-        finding.applyReplacing(text, replaced.originalText());
+        finding.applyReplacing(text, replaced.originalLine());
         return updateContent(userId, finding, replaced.content());
     }
 
@@ -189,7 +189,8 @@ public class ReviewWriter {
         Optional<String> removed = finding.getReplacedText() == null
                 ? AppliedTextInserter.removeAfterAnchorLine(content, finding.getSectionLabel(),
                         finding.getAnchorText(), finding.getAppliedText())
-                : AppliedTextInserter.restoreAnchor(content, finding.getAppliedText(), finding.getReplacedText());
+                : AppliedTextInserter.restoreAnchor(content, finding.getSectionLabel(), finding.getAnchorText(),
+                        finding.getAppliedText(), finding.getReplacedText());
         String restored = removed
                 .orElseThrow(() -> new ReviewException(ReviewErrorCode.UNDO_CONFLICT));
         finding.undoApply();

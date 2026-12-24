@@ -105,7 +105,7 @@ public final class AnchorTextLocator {
 
     // 소제목 줄의 위치. 우선순위: 줄 전체가 소제목인 곳("## 운영") → 줄 첫머리로 시작하는 곳("## 운영 비용")
     // → 아무 데나 처음 나오는 곳. 못 찾으면 -1
-    private static int sectionStart(String content, String sectionLabel) {
+    static int sectionStart(String content, String sectionLabel) {
         if (sectionLabel == null || sectionLabel.isBlank()) {
             return -1;
         }

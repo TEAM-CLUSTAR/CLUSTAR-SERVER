@@ -12,6 +12,8 @@ public enum SentenceStyle {
     OTHER_LANGUAGE("label과 sentence까지 모두 원래 문장과 같은 언어로 쓴다. 한국어로 쓰지 않는다.");
 
     private static final Pattern HANGUL = Pattern.compile("[가-힣]");
+    // "요"로 끝나지만 해요체가 아닌 명사
+    private static final Pattern NOUN_ENDING_YO = Pattern.compile("(?:필|중|불|주|개|수|소|강|동|긴)요$");
 
     private final String instruction;
 
@@ -29,12 +31,19 @@ public enum SentenceStyle {
         }
         // 마침표, 따옴표, 굵게 표시 같은 끝의 기호는 빼고 본다
         String ending = sentence.replaceAll("[^\\p{L}\\p{N}]+$", "");
-        if (ending.endsWith("니다")) {
+        if (isFormal(ending)) {
             return FORMAL;
         }
-        if (ending.endsWith("요")) {
+        if (ending.endsWith("요") && !NOUN_ENDING_YO.matcher(ending).find()) {
             return POLITE;
         }
         return ending.endsWith("다") ? PLAIN : MEMO;
+    }
+
+    // "합니다, 입니다, 습니다"는 "니다" 앞 글자에 ㅂ 받침이 있다. "아니다, 다니다"는 없다
+    private static boolean isFormal(String ending) {
+        int before = ending.length() - 3;
+        return ending.endsWith("니다") && before >= 0
+                && ending.charAt(before) >= '가' && ending.charAt(before) <= '힣' && (ending.charAt(before) - '가') % 28 == 17;
     }
 }

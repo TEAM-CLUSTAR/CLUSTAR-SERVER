@@ -238,9 +238,14 @@ class ReviewGeminiSmokeTest {
         row.put("kept", kept);
         if ("true".equals(System.getenv("REVIEW_EVAL_SECOND_LOOK")) && !kept.isEmpty()) {
             List<String> anchors = kept.stream().map(ValidFindingDraft::anchorText).toList();
-            AnalysisResult second = client.analyze(0L, memo.title(), memo.content(), anchors, List.of());
-            row.put("secondKept", FindingDrafts.sanitize(memo.content(), second.findings(), 10).stream()
-                    .filter(draft -> !anchors.contains(draft.anchorText())).toList());
+            // 두 번째가 실패해도 첫 번째 결과는 남긴다
+            try {
+                AnalysisResult second = client.analyze(0L, memo.title(), memo.content(), anchors, List.of());
+                row.put("secondKept", FindingDrafts.sanitize(memo.content(), second.findings(), 10).stream()
+                        .filter(draft -> !anchors.contains(draft.anchorText())).toList());
+            } catch (RuntimeException e) {
+                row.put("secondError", String.valueOf(e.getMessage()));
+            }
         }
         return row;
     }

@@ -40,7 +40,7 @@ def style(q):
 def tally(rows, G, second):
     hit = tot = cards = right = forced = calls = 0; bad = []; misses = []; errors = []
     for r in rows:
-        if 'error' in r: errors.append(r['key']); continue
+        if 'error' in r or (second and 'secondError' in r): errors.append(r['key']); continue
         k = r['kept'] + (r.get('secondKept', []) if second else []); g = G[r['key']]['gold_gaps']
         same = lambda y, c: y['anchor'] in c['anchorText'] or c['anchorText'] in y['anchor']
         h = [y for y in g if any(same(y, c) for c in k)]
@@ -55,7 +55,7 @@ def score(label):
     for name, pre in (('주신 파일', 'D'), ('일반 글', 'G')):
         part = [r for r in rows if r['key'].startswith(pre)]
         for second in (False, True):
-            if second and not any('secondKept' in r for r in part): continue
+            if second and not any('secondKept' in r or 'secondError' in r for r in part): continue
             t = tally(part, G, second)
             print(f"{label:8} {name} {'두 번 보기' if second else '한 번 보기'} | 정답 문장 {t['hit']}/{t['tot']} | 카드 {t['cards']}개 중 정답 {t['right']} "
                   f"| 빈틈 없는 글 억지 카드 {t['forced']} | 말투 어긋남 {len(t['bad'])} | 실패 {t['errors']}")
