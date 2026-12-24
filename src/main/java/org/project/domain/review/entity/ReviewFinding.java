@@ -73,6 +73,10 @@ public class ReviewFinding extends BaseEntity {
     @Column(name = "applied_text", columnDefinition = "TEXT")
     private String appliedText;
 
+    // appliedText의 첫 줄이 대신한 원래 문장(되돌릴 때 쓴다). 짚은 문장 아래에 넣기만 했으면 null
+    @Column(name = "replaced_text", columnDefinition = "TEXT")
+    private String replacedText;
+
     public static ReviewFinding create(
             Review review,
             int number,
@@ -117,8 +121,15 @@ public class ReviewFinding extends BaseEntity {
         this.appliedText = appliedText;
     }
 
+    // 짚은 문장을 다듬은 문장으로 바꾼 반영
+    public void applyReplacing(String appliedText, String replacedText) {
+        apply(appliedText);
+        this.replacedText = replacedText;
+    }
+
     public void undoApply() {
         this.appliedText = null;
+        this.replacedText = null;
         markAnswering();
     }
 

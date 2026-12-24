@@ -9,7 +9,7 @@ public enum ReviewErrorCode implements ErrorCode {
     CONTENT_TOO_SHORT(HttpStatus.BAD_REQUEST, 400, "본문이 짧아 검토할 수 없어요. 최소 글자 수 이상 작성해 주세요."),
     REVIEW_STOPPED(HttpStatus.CONFLICT, 409, "검토가 중지되었어요."),
     UNDO_CONFLICT(HttpStatus.CONFLICT, 409, "반영한 문장이 없거나 본문이 바뀌어 되돌릴 수 없어요."),
-    FOLLOW_UP_UNAVAILABLE(HttpStatus.CONFLICT, 409, "첫 답만 있고 후속 질문이 없을 때 다시 시도할 수 있어요."),
+    FOLLOW_UP_UNAVAILABLE(HttpStatus.CONFLICT, 409, "마지막 답에 AI 답변이 없을 때만 다시 시도할 수 있어요."),
     REVIEW_ALREADY_IN_PROGRESS(HttpStatus.CONFLICT, 409, "이미 진행 중인 검토가 있습니다."),
     REVIEW_AI_FAILED(HttpStatus.SERVICE_UNAVAILABLE, 503, "AI가 일시적으로 응답하지 않습니다. 잠시 후 다시 시도해주세요."),
     REVIEW_NOT_FOUND(HttpStatus.NOT_FOUND, 404, "진행 중인 검토를 찾을 수 없습니다."),

@@ -14,7 +14,7 @@ public record AnswerResponse(
         @Schema(description = "방금 저장된 내 답")
         ReviewMessageResponse answer,
 
-        @Schema(description = "첫 답은 후속 질문, 이후 답은 안내. 첫 답에서 null이면 후속 질문 재시도 가능",
+        @Schema(description = "AI 후속 질문, 마무리 말 또는 안내. null이면 후속 질문 재시도 가능",
                 nullable = true)
         ReviewMessageResponse aiMessage
 ) {

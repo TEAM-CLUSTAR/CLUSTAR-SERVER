@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.project.domain.review.ai.ReviewAiClient;
 import org.project.domain.review.ai.dto.FollowUpInput;
+import org.project.domain.review.ai.dto.FollowUpResult;
 import org.project.domain.review.ai.dto.RefineInput;
 import org.project.domain.review.dto.request.ApplyType;
 import org.project.domain.review.dto.response.ApplyResponse;
@@ -25,11 +26,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class ReviewFindingServiceImpl implements ReviewFindingService {
 
+    private static final String SUMMARY_GUIDE = "이대로 문서에 담으려면 입력창 위 [반영하기]를 눌러 주세요. 더 떠오르는 게 있으면 이어서 적어도 돼요.";
+    private static final String GENTLE_GUIDE = "나중에 떠오르면 여기에 이어서 적어 주세요.";
+    private static final String NOTHING_TO_APPLY_GUIDE = "아직 문서에 넣을 내용이 없어요. 이유나 기준을 한 줄 적은 뒤 다시 [반영하기]를 눌러 주세요.";
+
     private final ReviewWriter reviewWriter;
     private final ReviewAiClient reviewAiClient;
     private final ReviewProperties reviewProperties;
 
-    // 답 저장(짧은 트랜잭션) → 첫 답이면 AI 후속 질문(트랜잭션 밖) → 질문 저장.
+    // 답 저장(짧은 트랜잭션) → AI가 답을 읽고 더 묻거나 마무리(트랜잭션 밖) → AI 말 저장. 이미 마무리된 대화면 안내만 한다.
     // AI가 실패해도 사용자 답은 이미 저장돼 있으므로 에러 대신 aiMessage 없이 응답한다
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -49,8 +54,7 @@ public class ReviewFindingServiceImpl implements ReviewFindingService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public FollowUpResponse retryFollowUp(Long userId, Long reviewId, Long findingId) {
         FollowUpInput input = reviewWriter.prepareFollowUp(userId, reviewId, findingId);
-        String question = reviewAiClient.followUp(input);
-        ReviewMessageResponse message = reviewWriter.saveAiMessage(findingId, question);
+        ReviewMessageResponse message = createAiMessage(findingId, input);
         if (message == null) {
             throw new ReviewException(ReviewErrorCode.FOLLOW_UP_UNAVAILABLE);
         }
@@ -69,10 +73,14 @@ public class ReviewFindingServiceImpl implements ReviewFindingService {
     public RefineResponse refine(Long userId, Long reviewId, Long findingId) {
         RefineInput input = reviewWriter.prepareRefine(userId, reviewId, findingId);
         String refinedText = reviewAiClient.refine(input);
-        String section = input.sectionLabel();
-        String location = section == null || section.isBlank() ? "짚은 문장" : "본문 ‘" + section + "’";
-        return new RefineResponse(findingId, refinedText, input.rawText(), ReviewMessageResponse.guide(
-                "여기 적은 내용만으로 문서 문장을 다듬어 " + location + " 아래에 띄웠어요. 원문과 비교해 보고 [넣기]나 [취소]를 눌러 주세요."));
+        return new RefineResponse(findingId, refinedText, input.rawText(),
+                ReviewMessageResponse.guide(refinedText.isEmpty() ? NOTHING_TO_APPLY_GUIDE : previewGuide(input.sectionLabel())));
+    }
+
+    private String previewGuide(String section) {
+        String location = section == null || section.isBlank() ? "" : "본문 ‘" + section + "’의 ";
+        return "여기 적은 내용만으로 문서 문장을 다듬었어요. 첫 줄은 " + location + "짚은 문장을 대신하고, 나머지는 그 아래에 들어가요. "
+                + "비교해 보고 [넣기]나 [취소]를 눌러 주세요.";
     }
 
     // REFINED는 미리보기에서 고친 문장을 받고(모두 지웠으면 400), RAW는 서버가 저장된 답으로 만든다
@@ -84,20 +92,30 @@ public class ReviewFindingServiceImpl implements ReviewFindingService {
             if (text == null || text.isBlank()) {
                 throw new ReviewException(ReviewErrorCode.APPLY_TEXT_REQUIRED);
             }
-            appliedText = text.strip();
+            appliedText = text.strip().replace("\r\n", "\n");
         }
         return reviewWriter.apply(userId, reviewId, findingId, type, appliedText);
     }
 
     private ReviewMessageResponse createFollowUp(Long findingId, SavedAnswer saved) {
         try {
-            String question = reviewAiClient.followUp(saved.followUpInput());
-            return reviewWriter.saveAiMessage(findingId, question);
+            return createAiMessage(findingId, saved.followUpInput());
         } catch (RuntimeException e) {
-            // 답은 이미 저장됐다. 질문만 없을 뿐이니 실패로 응답하지 않는다(실패로 보이면 같은 답을 다시 보내 중복된다)
-            log.warn("후속 질문 없이 응답 [findingId={}, error={}]", findingId, e.getMessage(), e);
+            // 답은 이미 저장됐다. AI 말만 없을 뿐이니 실패로 응답하지 않는다(실패로 보이면 같은 답을 다시 보내 중복된다)
+            log.warn("AI 답변 없이 응답 [findingId={}, error={}]", findingId, e.getMessage(), e);
             return null;
         }
+    }
+
+    // 마무리 말에는 다음에 할 일을 붙인다(붙이는 문구에도 물음표를 쓰지 않는다: ReviewMessage.isAiClosing)
+    private ReviewMessageResponse createAiMessage(Long findingId, FollowUpInput input) {
+        FollowUpResult result = reviewAiClient.followUp(input);
+        String content = switch (result.decision()) {
+            case ASK_FOLLOWUP, REDIRECT -> result.message();
+            case CLOSE_SUMMARY -> result.message() + "\n" + SUMMARY_GUIDE;
+            case CLOSE_GENTLY -> result.message() + "\n" + GENTLE_GUIDE;
+        };
+        return reviewWriter.saveAiMessage(findingId, input.answerId(), content);
     }
 
     private void validateAnswerLength(String content) {

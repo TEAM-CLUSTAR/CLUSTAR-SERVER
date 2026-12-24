@@ -18,7 +18,7 @@ import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 import org.project.global.entity.BaseEntity;
 
-// 카드 안의 대화 한 줄(사용자 답 / AI 후속 질문).
+// 카드 안의 대화 한 줄(사용자 답 / AI 후속 질문·마무리 말).
 // 첫 질문은 ReviewFinding.question에, 고정 안내 문구는 프론트가 그리므로 여기 저장하지 않는다
 @Entity
 @Getter
@@ -42,6 +42,15 @@ public class ReviewMessage extends BaseEntity {
 
     @Column(name = "content", nullable = false, columnDefinition = "TEXT")
     private String content;
+
+    // 질문은 물음표를 담고 마무리 말은 담지 않는다(AI 응답을 받을 때 검사한다). 그래서 따로 저장하지 않고 구분한다
+    public boolean isAiQuestion() {
+        return role == ReviewMessageRole.AI && content.contains("?");
+    }
+
+    public boolean isAiClosing() {
+        return role == ReviewMessageRole.AI && !isAiQuestion();
+    }
 
     public static ReviewMessage of(ReviewFinding finding, ReviewMessageRole role, String content) {
         ReviewMessage message = new ReviewMessage();

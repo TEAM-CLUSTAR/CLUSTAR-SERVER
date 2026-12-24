@@ -132,4 +132,29 @@ class AnchorTextLocatorTest {
 
         assertThat(located.orElseThrow().start()).isEqualTo(content.lastIndexOf("월 10만 원이 든다."));
     }
+
+    private static final String RECRUIT = """
+            ## 면접관 두 명이 최종 합격자 선정
+               - 면접관 두 명의 점수를 평균해서 최종 합격자 선정
+            1. 주문 완료 후 예상 시간은 일괄 10분으로 표시
+            """;
+
+    @Test
+    @DisplayName("비슷한 문장: AI가 한두 글자를 잘못 옮겼으면 목록 기호를 뺀 본문 문장을 돌려준다")
+    void similar_typo_returnsOriginalText() {
+        var located = AnchorTextLocator.locateSimilar(RECRUIT, "지원관 두 명의 점수를 평균해서 최종 합격자 선정").orElseThrow();
+
+        assertThat(located.text()).isEqualTo("면접관 두 명의 점수를 평균해서 최종 합격자 선정");
+        assertThat(located.start()).isEqualTo(RECRUIT.indexOf("면접관 두 명의 점수"));
+    }
+
+    @Test
+    @DisplayName("비슷한 문장: 숫자가 다르거나, 많이 다르거나, 짧거나, 후보가 둘이면 찾지 않는다")
+    void similar_uncertain_notFound() {
+        assertThat(AnchorTextLocator.locateSimilar(RECRUIT, "주문 완료 후 예상 시간은 일괄 15분으로 표시")).isEmpty();
+        assertThat(AnchorTextLocator.locateSimilar(RECRUIT, "면접관 세 사람의 점수를 합산해서 최종 합격자 선정")).isEmpty();
+        assertThat(AnchorTextLocator.locateSimilar("회비는 걷는다", "회비를 걷는다")).isEmpty();
+        assertThat(AnchorTextLocator.locateSimilar("- 관리자가 신청 내역을 직접 확인한다\n- 담당자가 신청 내역을 직접 확인한다",
+                "책임자가 신청 내역을 직접 확인한다")).isEmpty();
+    }
 }

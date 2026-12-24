@@ -1,5 +1,6 @@
 package org.project.domain.review.ai;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.google.genai.Client;
@@ -9,6 +10,12 @@ import org.project.domain.review.ai.dto.AnalysisResult;
 import org.project.domain.review.config.ReviewProperties;
 import org.project.domain.review.support.FindingDrafts;
 import org.project.domain.review.support.ValidFindingDraft;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.google.genai.GoogleGenAiChatModel;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
 
@@ -23,6 +30,11 @@ import static org.mockito.Mockito.mock;
 
 // 임시: 실제 Gemini로 분석 프롬프트 품질을 확인하는 수동 실행용(REVIEW_GEMINI_SMOKE=true일 때만 실행)
 // 메모마다 '꼭 잡아야 할 빈틈'을 심어 두고, 결과를 build/review-smoke/{REVIEW_EVAL_LABEL}.json에 남긴다
+// REVIEW_EVAL_DATASET에 빈틈 데이터셋(문서_빈틈_데이터.jsonl) 경로를 주면 그 문서도 함께 돌린다.
+// 여러 파일은 쉼표로 잇는다.
+// REVIEW_EVAL_EDITS에 [["바꿀 문구","새 문구"],...] JSON을 주면 운영 코드는 그대로 두고 시험에서만 프롬프트를 바꿔 본다
+// REVIEW_EVAL_SECOND_LOOK=true면 찾은 빈틈이 있을 때 "이미 짚은 문장"을 빼고 한 번 더 찾은 결과를 secondKept에 남긴다
+// REVIEW_EVAL_ONLY로 고를 문서를 쉼표로 적는다(예: D10,D19,notes). 프롬프트 예시로 쓴 D02·D12·D17·D21은 평가에서 뺀다
 @EnabledIfEnvironmentVariable(named = "REVIEW_GEMINI_SMOKE", matches = "true")
 class ReviewGeminiSmokeTest {
 
@@ -125,21 +137,89 @@ class ReviewGeminiSmokeTest {
         properties.getAi().setModel(MODEL);
         properties.getAi().setAnalysisTemperature(0.2);
 
-        ReviewAiClient client = new ReviewAiClient(chatModel, properties, mock(ReviewAiCallLogWriter.class));
+        ReviewAiClient client = new ReviewAiClient(evalModel(chatModel), properties, mock(ReviewAiCallLogWriter.class));
 
         String only = System.getenv("REVIEW_EVAL_ONLY");
         List<Map<String, Object>> report = new ArrayList<>();
-        for (EvalMemo memo : MEMOS) {
-            if (only != null && !only.isBlank() && !only.contains(memo.key())) {
+        for (EvalMemo memo : loadMemos()) {
+            if (only != null && !only.isBlank() && !List.of(only.split(",")).contains(memo.key())) {
                 continue;
             }
-            report.add(run(client, memo));
+            report.add(runSafely(client, memo));
         }
 
         String label = System.getenv().getOrDefault("REVIEW_EVAL_LABEL", "result");
         Path out = Path.of("build/review-smoke/" + label + ".json");
         Files.createDirectories(out.getParent());
         new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT).writeValue(out.toFile(), report);
+    }
+
+    private List<EvalMemo> loadMemos() throws Exception {
+        List<EvalMemo> memos = new ArrayList<>(MEMOS);
+        String dataset = System.getenv("REVIEW_EVAL_DATASET");
+        if (dataset == null || dataset.isBlank()) {
+            return memos;
+        }
+        ObjectMapper mapper = new ObjectMapper();
+        List<String> lines = new ArrayList<>();
+        for (String path : dataset.split(",")) {
+            lines.addAll(Files.readAllLines(Path.of(path)));
+        }
+        for (String line : lines) {
+            if (line.isBlank()) {
+                continue;
+            }
+            JsonNode doc = mapper.readTree(line);
+            List<String> gaps = new ArrayList<>();
+            doc.get("gold_gaps").forEach(gap ->
+                    gaps.add(gap.get("anchor").asText() + " → " + gap.get("card_title").asText()));
+            memos.add(new EvalMemo(doc.get("doc_id").asText(), doc.get("title").asText(), doc.get("body").asText(), gaps));
+        }
+        return memos;
+    }
+
+    // 분당 15회 한도에 걸리지 않게 간격을 두고, 시험용 문구를 바꿔 끼운다
+    private ChatModel evalModel(ChatModel chatModel) throws Exception {
+        String path = System.getenv("REVIEW_EVAL_EDITS");
+        String[][] edits = path == null || path.isBlank()
+                ? new String[0][] : new ObjectMapper().readValue(Path.of(path).toFile(), String[][].class);
+        String system = ReviewPrompts.analysisSystem(10);
+        for (String[] edit : edits) {
+            if (!system.contains(edit[0])) {
+                throw new IllegalStateException("프롬프트에 없는 문구: " + edit[0]);
+            }
+            system = system.replace(edit[0], edit[1]);
+        }
+        String edited = system;
+
+        return new ChatModel() {
+            @Override
+            public ChatResponse call(Prompt prompt) {
+                try {
+                    Thread.sleep(4500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return chatModel.call(new Prompt(
+                        List.of(new SystemMessage(edited), new UserMessage(prompt.getUserMessage().getText())),
+                        prompt.getOptions()));
+            }
+
+            @Override
+            public ChatOptions getDefaultOptions() {
+                return chatModel.getDefaultOptions();
+            }
+        };
+    }
+
+    // 한 글이 실패해도 나머지는 계속 돌리고, 실패는 결과에 남긴다
+    private Map<String, Object> runSafely(ReviewAiClient client, EvalMemo memo) {
+        try {
+            return run(client, memo);
+        } catch (RuntimeException e) {
+            return Map.of("key", memo.key(), "error", String.valueOf(e.getMessage()));
+        }
     }
 
     private Map<String, Object> run(ReviewAiClient client, EvalMemo memo) {
@@ -156,6 +236,12 @@ class ReviewGeminiSmokeTest {
         row.put("rawCount", result.findings().size());
         row.put("raw", result);
         row.put("kept", kept);
+        if ("true".equals(System.getenv("REVIEW_EVAL_SECOND_LOOK")) && !kept.isEmpty()) {
+            List<String> anchors = kept.stream().map(ValidFindingDraft::anchorText).toList();
+            AnalysisResult second = client.analyze(0L, memo.title(), memo.content(), anchors, List.of());
+            row.put("secondKept", FindingDrafts.sanitize(memo.content(), second.findings(), 10).stream()
+                    .filter(draft -> !anchors.contains(draft.anchorText())).toList());
+        }
         return row;
     }
 }

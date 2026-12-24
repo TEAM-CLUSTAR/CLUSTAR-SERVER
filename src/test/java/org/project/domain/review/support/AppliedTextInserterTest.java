@@ -69,4 +69,50 @@ class AppliedTextInserterTest {
 
         assertThat(result).isEqualTo("1. 배경\n세부 내용은 추후 정한다.\n3. 거래 방식\n세부 내용은 추후 정한다.\n추가\n끝");
     }
+
+    private static final String LIST = """
+            ## 전형
+            1. 서류
+               - 경험이 많은 지원자 우선. 그 밖은 추첨
+            2. 면접""";
+
+    @Test
+    @DisplayName("교체: 짚은 문장만 바꾸고 목록 기호와 같은 줄의 뒤 문장은 남기며, 되돌리면 처음 본문이 된다")
+    void replaceAndRestore_keepsRestOfLine() {
+        String applied = "경험은 가산점만 부여.\n이유: 신입생은 경험이 적음";
+
+        var replaced = AppliedTextInserter.replaceAnchor(LIST, "전형", "경험이 많은  지원자 우선.", applied).orElseThrow();
+
+        assertThat(replaced.content()).isEqualTo("""
+                ## 전형
+                1. 서류
+                   - 경험은 가산점만 부여. 그 밖은 추첨
+                이유: 신입생은 경험이 적음
+                2. 면접""");
+        assertThat(replaced.originalText()).isEqualTo("경험이 많은 지원자 우선.");
+        assertThat(AppliedTextInserter.restoreAnchor(replaced.content(), applied, replaced.originalText())).contains(LIST);
+    }
+
+    @Test
+    @DisplayName("교체: 마지막 줄의 문장도 바꾸고 되돌린다")
+    void replaceAndRestore_lastLine() {
+        var replaced = AppliedTextInserter.replaceAnchor(CONTENT, "2. 타깃", "판매자는 졸업 예정자와 3~4학년이다.", "판매자는 졸업생이다.").orElseThrow();
+
+        assertThat(replaced.content()).endsWith("\n판매자는 졸업생이다.");
+        assertThat(AppliedTextInserter.restoreAnchor(replaced.content(), "판매자는 졸업생이다.", replaced.originalText())).contains(CONTENT);
+    }
+
+    @Test
+    @DisplayName("교체: 짚은 문장을 못 찾으면 비어 있다")
+    void replace_anchorMissing_empty() {
+        assertThat(AppliedTextInserter.replaceAnchor(CONTENT, "2. 타깃", "지워진 문장이다.", "고친 문장")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("되돌리기: 넣은 문장이 없거나, 아래 줄에 이어 썼거나, 똑같은 곳이 둘이면 되돌리지 않는다")
+    void restore_uncertain_empty() {
+        assertThat(AppliedTextInserter.restoreAnchor("다른 본문", "고친 문장\n이유: 가", "원래")).isEmpty();
+        assertThat(AppliedTextInserter.restoreAnchor("고친 문장\n이유: 가나다", "고친 문장\n이유: 가", "원래")).isEmpty();
+        assertThat(AppliedTextInserter.restoreAnchor("고친 문장\n끝\n고친 문장", "고친 문장", "원래")).isEmpty();
+    }
 }

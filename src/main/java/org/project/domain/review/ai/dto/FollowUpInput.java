@@ -1,15 +1,20 @@
 package org.project.domain.review.ai.dto;
 
-// 후속 질문을 만들 때 AI에게 넘기는 재료(본문, 카드, 첫 질문, 사용자의 첫 답)
+import java.util.List;
+
+// 답변을 판정할 때 AI에게 넘기는 재료(본문, 카드, 첫 질문부터 마지막 답까지의 대화)
+// answerId: 판정할 마지막 답. 그사이 새 답이 오면 이 판정은 저장하지 않는다
+// canAsk: 질문을 더 해도 되는지. false면 끝내는 말만 한다
 public record FollowUpInput(
         Long memoId,
+        Long answerId,
         String memoTitle,
         String memoContent,
         String sectionLabel,
         String anchorText,
         String reason,
         String evidence,
-        String question,
-        String answer
+        List<DialogueLine> dialogue,
+        boolean canAsk
 ) {
 }

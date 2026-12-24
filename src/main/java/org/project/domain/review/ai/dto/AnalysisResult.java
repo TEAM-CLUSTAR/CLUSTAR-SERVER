@@ -10,7 +10,7 @@ public record AnalysisResult(
         @JsonPropertyDescription("빈틈을 고르기 전에 먼저 쓴다. 이 글이 풀려는 문제나 이루려는 목표 한 문장")
         String documentGoal,
 
-        @JsonPropertyDescription("글쓴이가 내린 결정의 빈틈만, 중요한 순서대로. 문장마다 채우지 않는다. 결정이 거의 없는 글이면 0~2개 또는 빈 배열")
+        @JsonPropertyDescription("글쓴이가 정한 결정에 깔린, 검토하지 않은 전제만 중요한 순서대로. 억지로 채우지 않는다. 짚을 결정이 하나도 없을 때만 빈 배열")
         List<FindingDraft> findings
 ) {
 
