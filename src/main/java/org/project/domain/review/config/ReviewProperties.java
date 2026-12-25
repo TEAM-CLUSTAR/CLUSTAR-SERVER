@@ -31,6 +31,10 @@ public class ReviewProperties {
     @Min(1)
     private int maxAnswerLength;
 
+    // 카드 하나에서 첫 질문 뒤에 더 물을 수 있는 최대 횟수
+    @Min(1)
+    private int maxFollowUps;
+
     @Valid
     private Ai ai = new Ai();
 

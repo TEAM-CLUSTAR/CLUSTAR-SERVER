@@ -6,10 +6,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.project.domain.review.ai.dto.ResolvedGap;
 import org.project.domain.review.ai.dto.AnalysisResult;
+import org.project.domain.review.ai.dto.DialogueLine;
+import org.project.domain.review.ai.dto.FollowUpAction;
 import org.project.domain.review.ai.dto.FollowUpInput;
+import org.project.domain.review.ai.dto.FollowUpResult;
 import org.project.domain.review.ai.dto.QuestionAnswers;
 import org.project.domain.review.ai.dto.RefineInput;
 import org.project.domain.review.config.ReviewProperties;
+import org.project.domain.review.entity.ReviewMessageRole;
 import org.project.global.exception.domainException.ReviewException;
 import org.project.global.exception.errorcode.ReviewErrorCode;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -45,6 +49,12 @@ import static org.mockito.Mockito.verify;
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = ReviewAiClientTest.TestConfig.class)
 class ReviewAiClientTest {
+
+    private static final String ASK_JSON = """
+            {"analysis":"기준에 맞지 않는 학생은 말하지 않았다.","decision":"ASK_FOLLOWUP",
+            "message":"많이 산다고 보셨군요. 기준에 맞지 않는 학생은 어떤 위치에 있나요?"}""";
+    private static final String CLOSE_JSON = """
+            {"analysis":"고른 이유를 설명했다.","decision":"CLOSE_SUMMARY","message":"기초 전공책을 많이 사는 학년을 고르신 기준이군요."}""";
 
     private static final String VALID_JSON = """
             {"findings":[{"category":"판단 기준","sectionLabel":"2. 타깃",
@@ -108,18 +118,20 @@ class ReviewAiClientTest {
         String schema = ((GoogleGenAiChatOptions) chatModel.lastPrompt().getOptions()).getResponseSchema();
         assertThat(schema).contains("한글 유형명").doesNotContain("$schema", "\"enum\"");
         // 필드별 규칙이 스키마 설명으로 실린다
-        assertThat(schema).contains("'~습니다'는 쓰지 않는다", "계획이나 해결책을 요구하지 않는다");
+        assertThat(schema).contains("'~습니다'는 쓰지 않는다", "해결책, 선택지, 자료 조사 요구 금지");
         assertThat(com.google.genai.types.Schema.fromJson(schema).properties()).isPresent();
     }
 
     @Test
-    @DisplayName("후속 질문·다듬기는 응답 스키마를 보내지 않는다")
-    void followUp_sendsNoSchema() {
-        chatModel.respond("{\"question\":\"그 기준에 맞지 않는 학생은 어떻게 되나요?\"}");
+    @DisplayName("답변 판정은 네 가지 행동만 고르게 하는 응답 스키마를 보내고, Gemini 스키마로 읽힌다")
+    void followUp_sendsSchemaWithDecisionEnum() {
+        chatModel.respond(ASK_JSON);
 
-        reviewAiClient.followUp(new FollowUpInput(3L, "제목", "본문", "", "문장", "짚은 곳", "근거", "첫 질문", "답"));
+        reviewAiClient.followUp(followUpInput(true));
 
-        assertThat(((GoogleGenAiChatOptions) chatModel.lastPrompt().getOptions()).getResponseSchema()).isNull();
+        String schema = ((GoogleGenAiChatOptions) chatModel.lastPrompt().getOptions()).getResponseSchema();
+        assertThat(schema).contains("ASK_FOLLOWUP", "CLOSE_SUMMARY", "CLOSE_GENTLY", "REDIRECT").doesNotContain("$schema");
+        assertThat(com.google.genai.types.Schema.fromJson(schema).properties()).isPresent();
     }
 
     @Test
@@ -188,126 +200,166 @@ class ReviewAiClientTest {
     }
 
     @Test
-    @DisplayName("후속 질문: 첫 질문과 사용자 답을 담아 호출하고 질문 문장을 돌려준다")
-    void followUp_returnsQuestion() {
-        chatModel.respond("{\"question\":\"그 기준으로 보면, 기준에 맞지 않는 학생은 어떤 위치에 있나요?\"}");
+    @DisplayName("답변 판정: 첫 질문부터 마지막 답까지 대화를 담아 호출하고 판정과 할 말을 돌려준다")
+    void followUp_returnsDecisionAndMessage() {
+        chatModel.respond(ASK_JSON);
 
-        String question = reviewAiClient.followUp(followUpInput());
+        FollowUpResult result = reviewAiClient.followUp(followUpInput(true));
 
-        assertThat(question).isEqualTo("그 기준으로 보면, 기준에 맞지 않는 학생은 어떤 위치에 있나요?");
+        assertThat(result.decision()).isEqualTo(FollowUpAction.ASK_FOLLOWUP);
+        assertThat(result.message()).isEqualTo("많이 산다고 보셨군요. 기준에 맞지 않는 학생은 어떤 위치에 있나요?");
         Prompt prompt = chatModel.lastPrompt();
         assertThat(prompt.getContents()).contains(
-                "여러 학년 중 1~2학년을 주 사용자로 고른 기준은 무엇인가요?",
-                "음 1~2학년이 기초 전공책을 제일 많이 사서");
+                "도우미: 여러 학년 중 1~2학년을 주 사용자로 고른 기준은 무엇인가요?",
+                "사용자: 음 1~2학년이 기초 전공책을 제일 많이 사서");
+        assertThat(prompt.getContents()).doesNotContain("[더 묻지 않는다]");
         assertThat(((GoogleGenAiChatOptions) prompt.getOptions()).getTemperature()).isEqualTo(0.3);
     }
 
     @Test
-    @DisplayName("후속 질문: 답이 첫 질문과 동떨어지면 넓히지 말고 첫 질문의 핵심을 다시 묻도록 알린다")
-    void followUp_tellsToReaskWhenAnswerIsOffTopic() {
-        chatModel.respond("{\"question\":\"그럼 MT는 언제 갈 예정인가요?\"}");
+    @DisplayName("답변 판정: 마무리하는 말에 질문이 섞이면 버리고 다시 요청한다")
+    void followUp_retriesWhenClosingAsks() {
+        chatModel.respond("{\"analysis\":\"충분함\",\"decision\":\"CLOSE_SUMMARY\",\"message\":\"저학년 위주군요. 홍보는 어떻게 하나요?\"}");
+        chatModel.respond(CLOSE_JSON);
 
-        reviewAiClient.followUp(followUpInput());
+        FollowUpResult result = reviewAiClient.followUp(followUpInput(true));
 
-        assertThat(chatModel.lastPrompt().getContents()).contains(
-                "[답이 첫 질문과 동떨어졌을 때]",
-                "첫 질문이 묻는 핵심을 더 쉽고 구체적으로 다시 묻는다");
+        assertThat(result.decision()).isEqualTo(FollowUpAction.CLOSE_SUMMARY);
+        assertThat(result.message()).isEqualTo("기초 전공책을 많이 사는 학년을 고르신 기준이군요.");
+        assertThat(chatModel.callCount()).isEqualTo(2);
     }
 
     @Test
-    @DisplayName("후속 질문: 빈 질문이 오거나 계속 실패하면 3번 시도 후 REVIEW_AI_FAILED")
-    void followUp_failsAfterMaxAttempts() {
-        chatModel.respond("{\"question\":\"  \"}");
+    @DisplayName("답변 판정: 더 물을 수 없으면 그렇게 알리고, 그래도 질문이 오면 버린다")
+    void followUp_rejectsQuestionWhenCannotAsk() {
+        chatModel.respond(ASK_JSON);
+        chatModel.respond(CLOSE_JSON);
 
-        assertThatThrownBy(() -> reviewAiClient.followUp(followUpInput()))
+        FollowUpResult result = reviewAiClient.followUp(followUpInput(false));
+
+        assertThat(result.decision()).isEqualTo(FollowUpAction.CLOSE_SUMMARY);
+        assertThat(chatModel.lastPrompt().getContents()).contains("[더 묻지 않는다]");
+        assertThat(chatModel.callCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("답변 판정: 할 말이 비어 있거나 계속 실패하면 3번 시도 후 REVIEW_AI_FAILED")
+    void followUp_failsAfterMaxAttempts() {
+        chatModel.respond("{\"analysis\":\"\",\"decision\":\"ASK_FOLLOWUP\",\"message\":\"  \"}");
+
+        assertThatThrownBy(() -> reviewAiClient.followUp(followUpInput(true)))
                 .isInstanceOf(ReviewException.class)
                 .extracting("errorCode")
                 .isEqualTo(ReviewErrorCode.REVIEW_AI_FAILED);
         assertThat(chatModel.callCount()).isEqualTo(3);
     }
 
+    private static final String TARGET = "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.";
+    private static final String FEE = "수수료는 받지 않고 학생회 예산으로 운영한다.";
+
+    private String refineJson(boolean hasContent, String replacement, String supplements) {
+        return "{\"analysis\":\"생각\",\"hasContent\":%s,\"replacement\":\"%s\",\"supplements\":[%s]}"
+                .formatted(hasContent, replacement, supplements);
+    }
+
+    private String supplement(String label, String sentence) {
+        return "{\"label\":\"%s\",\"sentence\":\"%s\"}".formatted(label, sentence);
+    }
+
     @Test
-    @DisplayName("다듬기: 질문별 라벨과 문장을 '라벨: 문장' 줄로 이어 돌려주고, 질문과 답을 담아 호출한다")
-    void refine_joinsLabeledLines() {
-        chatModel.respond("""
-                {"lines":[{"label":"선정 기준","sentence":"1~2학년이 기초 전공책을 제일 많이 사기 때문이다."},
-                {"label":"그 외 학생","sentence":"3~4학년도 살 수 있지만, 홍보는 저학년 위주로 한다."}]}
-                """);
+    @DisplayName("다듬기: 첫 줄은 짚은 문장을 대신할 문장, 그 아래는 '항목: 내용' 줄이고, 본문·질문·답을 담아 호출한다")
+    void refine_replacementThenSupplements() {
+        chatModel.respond(refineJson(true, "기초 전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.",
+                supplement("그 외 학생", "3~4학년도 살 수 있지만, 홍보는 저학년 위주로 한다.")));
 
         String refined = reviewAiClient.refine(refineInput());
 
-        assertThat(refined).isEqualTo("선정 기준: 1~2학년이 기초 전공책을 제일 많이 사기 때문이다.\n"
+        assertThat(refined).isEqualTo("기초 전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.\n"
                 + "그 외 학생: 3~4학년도 살 수 있지만, 홍보는 저학년 위주로 한다.");
         Prompt prompt = chatModel.lastPrompt();
-        assertThat(prompt.getContents()).contains("음 1~2학년이 기초 전공책을 제일 많이 사서", "3~4학년도 살 수는 있는데 홍보는 저학년 위주로 할 듯");
-        assertThat(((GoogleGenAiChatOptions) prompt.getOptions()).getTemperature()).isEqualTo(0.1);
+        assertThat(prompt.getContents()).contains("본문 전체", "음 1~2학년이 기초 전공책을 제일 많이 사서", "3~4학년도 살 수는 있는데 홍보는 저학년 위주로 할 듯");
+        GoogleGenAiChatOptions options = (GoogleGenAiChatOptions) prompt.getOptions();
+        assertThat(options.getTemperature()).isEqualTo(0.1);
+        assertThat(options.getResponseSchema()).contains("hasContent", "replacement", "supplements");
     }
 
     @Test
-    @DisplayName("다듬기: 답에 없던 숫자가 나오면 버리고 다시 요청한다")
+    @DisplayName("다듬기: 문장부호나 띄어쓰기만 다르게 옮긴 원래 문장은 본문에 적힌 그대로 돌려놓는다")
+    void refine_keepsOriginalSentence() {
+        chatModel.respond(refineJson(true, "전공책이 필요한 1~2학년 재학생을  주 사용자로 한다",
+                supplement("선정 기준", "기초 전공책을 제일 많이 산다.")));
+
+        assertThat(reviewAiClient.refine(refineInput())).isEqualTo(TARGET + "\n선정 기준: 기초 전공책을 제일 많이 산다.");
+    }
+
+    @Test
+    @DisplayName("다듬기: 숫자 사이의 기호만 바뀌어도(1~2 → 1.2) 고친 문장으로 본다")
+    void refine_keepsNumberSymbolChange() {
+        chatModel.respond(refineJson(true, TARGET.replace("1~2", "1.2"), ""));
+        RefineInput input = refineInput();
+        RefineInput answered = new RefineInput(input.memoId(), input.memoContent(), input.sectionLabel(), input.anchorText(),
+                List.of(new QuestionAnswers("질문", List.of("1.2학년으로 할게"))));
+
+        assertThat(reviewAiClient.refine(answered)).isEqualTo(TARGET.replace("1~2", "1.2"));
+    }
+
+    @Test
+    @DisplayName("다듬기: 새로 붙인 목록 기호는 빼고, 여러 줄로 온 문장은 한 줄로 잇는다")
+    void refine_removesListMarkerAndLineBreaks() {
+        chatModel.respond(refineJson(true, "- 1~2학년 재학생을\\n주 사용자로 한다.", ""));
+
+        assertThat(reviewAiClient.refine(refineInput())).isEqualTo("1~2학년 재학생을 주 사용자로 한다.");
+    }
+
+    @Test
+    @DisplayName("다듬기: 문서에 넣을 내용이 없거나 원래 문장과 달라진 것이 없으면 빈 문자열이다(다시 요청하지 않음)")
+    void refine_nothingToApply_empty() {
+        chatModel.respond(refineJson(false, "", ""));
+        chatModel.respond(refineJson(true, TARGET, ""));
+
+        assertThat(reviewAiClient.refine(refineInput())).isEmpty();
+        assertThat(reviewAiClient.refine(refineInput())).isEmpty();
+        assertThat(chatModel.callCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("다듬기: 원래 문장과 대화에 없던 숫자가 나오면 버리고 다시 요청한다")
     void refine_retriesWhenNewNumberAppears() {
-        chatModel.respond("{\"lines\":[{\"label\":\"선정 기준\",\"sentence\":\"1~2학년이 전체 구매의 70%를 차지하기 때문이다.\"}]}");
-        chatModel.respond("{\"lines\":[{\"label\":\"선정 기준\",\"sentence\":\"1~2학년이 기초 전공책을 제일 많이 사기 때문이다.\"}]}");
+        chatModel.respond(refineJson(true, TARGET, supplement("선정 기준", "전체 구매의 70%를 차지한다.")));
+        chatModel.respond(refineJson(true, TARGET, supplement("선정 기준", "기초 전공책을 제일 많이 산다.")));
 
-        String refined = reviewAiClient.refine(refineInput());
-
-        assertThat(refined).isEqualTo("선정 기준: 1~2학년이 기초 전공책을 제일 많이 사기 때문이다.");
+        assertThat(reviewAiClient.refine(refineInput())).isEqualTo(TARGET + "\n선정 기준: 기초 전공책을 제일 많이 산다.");
         assertThat(chatModel.callCount()).isEqualTo(2);
     }
 
     @Test
-    @DisplayName("다듬기: 질문 수만큼, 질문 순서대로 한 줄씩 만들라고 개수를 알려 준다")
-    void refine_tellsLineCountMatchingQuestions() {
-        chatModel.respond("{\"lines\":[{\"label\":\"선정 기준\",\"sentence\":\"1~2학년이 많이 사기 때문이다.\"}]}");
-
-        reviewAiClient.refine(refineInput());
-
-        assertThat(chatModel.lastPrompt().getContents()).contains("질문이 2개이므로 lines도 정확히 2개");
-    }
-
-    @Test
-    @DisplayName("다듬기: 답의 숫자 일부만 떼어 쓴 숫자(1000 → 100)는 답에 없던 숫자로 보고 다시 요청한다")
+    @DisplayName("다듬기: 답의 숫자 일부만 떼어 쓴 숫자(1000 → 100, 15% → 5%)는 답에 없던 숫자로 보고 다시 요청한다")
     void refine_rejectsNumberThatIsOnlyPartOfAnswerNumber() {
-        chatModel.respond("{\"lines\":[{\"label\":\"예산\",\"sentence\":\"예산은 100원이다.\"}]}");
-        chatModel.respond("{\"lines\":[{\"label\":\"예산\",\"sentence\":\"예산은 1000원이다.\"}]}");
+        chatModel.respond(refineJson(true, FEE, supplement("예산", "예산은 100원이고 5%를 남긴다.")));
+        chatModel.respond(refineJson(true, FEE, supplement("예산", "예산은 1000원이고 15%를 남긴다.")));
 
-        String refined = reviewAiClient.refine(singleAnswerInput("예산은 1000원"));
-
-        assertThat(refined).isEqualTo("예산: 예산은 1000원이다.");
-        assertThat(chatModel.callCount()).isEqualTo(2);
-    }
-
-    @Test
-    @DisplayName("다듬기: 15%를 5%로 바꾼 것도 답에 없던 숫자로 본다")
-    void refine_rejectsChangedPercent() {
-        chatModel.respond("{\"lines\":[{\"label\":\"수수료\",\"sentence\":\"수수료는 5%이다.\"}]}");
-        chatModel.respond("{\"lines\":[{\"label\":\"수수료\",\"sentence\":\"수수료는 15%이다.\"}]}");
-
-        String refined = reviewAiClient.refine(singleAnswerInput("수수료 15%"));
-
-        assertThat(refined).isEqualTo("수수료: 수수료는 15%이다.");
+        assertThat(reviewAiClient.refine(singleAnswerInput("예산은 1000원, 15%는 남김")))
+                .isEqualTo(FEE + "\n예산: 예산은 1000원이고 15%를 남긴다.");
         assertThat(chatModel.callCount()).isEqualTo(2);
     }
 
     @Test
     @DisplayName("다듬기: 1,000과 1000처럼 쉼표만 다른 숫자는 같은 숫자로 본다")
     void refine_acceptsSameNumberWithoutComma() {
-        chatModel.respond("{\"lines\":[{\"label\":\"예산\",\"sentence\":\"예산은 1000원이다.\"}]}");
+        chatModel.respond(refineJson(true, FEE, supplement("예산", "예산은 1000원이다.")));
 
-        String refined = reviewAiClient.refine(singleAnswerInput("예산은 1,000원"));
-
-        assertThat(refined).isEqualTo("예산: 예산은 1000원이다.");
+        assertThat(reviewAiClient.refine(singleAnswerInput("예산은 1,000원"))).isEqualTo(FEE + "\n예산: 예산은 1000원이다.");
         assertThat(chatModel.callCount()).isEqualTo(1);
     }
 
     private RefineInput singleAnswerInput(String answer) {
-        return new RefineInput(3L, "4. 운영", "수수료는 받지 않고 학생회 예산으로 운영한다.", List.of(
+        return new RefineInput(3L, "본문 전체", "4. 운영", "수수료는 받지 않고 학생회 예산으로 운영한다.", List.of(
                 new QuestionAnswers("운영 비용은 어떻게 마련하나요?", List.of(answer))
         ));
     }
 
     private RefineInput refineInput() {
-        return new RefineInput(3L, "2. 타깃", "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.", List.of(
+        return new RefineInput(3L, "본문 전체", "2. 타깃", "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.", List.of(
                 new QuestionAnswers("여러 학년 중 1~2학년을 주 사용자로 고른 기준은 무엇인가요?",
                         List.of("음 1~2학년이 기초 전공책을 제일 많이 사서")),
                 new QuestionAnswers("그 기준으로 보면, 기준에 맞지 않는 학생은 어떤 위치에 있나요?",
@@ -315,12 +367,13 @@ class ReviewAiClientTest {
         ));
     }
 
-    private FollowUpInput followUpInput() {
-        return new FollowUpInput(3L, "전공책 중고거래 기획서", "본문", "2. 타깃",
+    private FollowUpInput followUpInput(boolean canAsk) {
+        return new FollowUpInput(3L, 501L, "전공책 중고거래 기획서", "본문", "2. 타깃",
                 "전공책이 필요한 1~2학년 재학생을 주 사용자로 한다.",
                 "짚은 곳", "근거",
-                "여러 학년 중 1~2학년을 주 사용자로 고른 기준은 무엇인가요?",
-                "음 1~2학년이 기초 전공책을 제일 많이 사서");
+                List.of(new DialogueLine(ReviewMessageRole.AI, "여러 학년 중 1~2학년을 주 사용자로 고른 기준은 무엇인가요?"),
+                        new DialogueLine(ReviewMessageRole.USER, "음 1~2학년이 기초 전공책을 제일 많이 사서")),
+                canAsk);
     }
 
     @TestConfiguration

@@ -39,10 +39,10 @@ public record FindingResponse(
         @Schema(description = "OPEN: 아직 답 없음 / ANSWERING: 답하는 중 / APPLIED: 반영됨")
         FindingStatus status,
 
-        @Schema(description = "대화(사용자 답, AI 후속 질문). 오래된 순")
+        @Schema(description = "대화(사용자 답, AI 후속 질문·마무리 말). 오래된 순")
         List<ReviewMessageResponse> messages,
 
-        @Schema(description = "본문에 넣은 문장. 반영 전에는 null")
+        @Schema(description = "본문에 넣은 문장. 반영 전에는 null. 다듬은 문장이면 첫 줄이 anchorText를 대신했으므로 본문에서 anchorText 대신 이 문장을 찾는다")
         String appliedText
 ) {
     public static FindingResponse of(ReviewFinding finding, List<ReviewMessageResponse> messages) {

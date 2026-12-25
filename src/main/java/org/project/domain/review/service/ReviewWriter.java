@@ -5,10 +5,12 @@ import lombok.RequiredArgsConstructor;
 import org.project.domain.memo.entity.Memo;
 import org.project.domain.memo.event.MemoTextUpdatedEvent;
 import org.project.domain.memo.repository.MemoRepository;
+import org.project.domain.review.ai.dto.DialogueLine;
 import org.project.domain.review.ai.dto.FollowUpInput;
 import org.project.domain.review.ai.dto.QuestionAnswers;
 import org.project.domain.review.ai.dto.RefineInput;
 import org.project.domain.review.ai.dto.ResolvedGap;
+import org.project.domain.review.config.ReviewProperties;
 import org.project.domain.review.dto.request.ApplyType;
 import org.project.domain.review.dto.response.ApplyResponse;
 import org.project.domain.review.dto.response.FindingResponse;
@@ -57,19 +59,20 @@ public class ReviewWriter {
     private final ReviewFindingRepository findingRepository;
     private final ReviewMessageRepository messageRepository;
     private final EntityManager entityManager;
+    private final ReviewProperties reviewProperties;
     private final ApplicationEventPublisher eventPublisher;
 
     // 사용자 답을 저장하고 카드를 '답하는 중'으로 바꾼다.
-    // 첫 답이면 후속 질문에 쓸 재료를 함께 돌려준다(AI 호출은 트랜잭션 밖에서 한다)
+    // 대화가 아직 마무리되지 않았으면 답을 판정할 재료를 함께 돌려준다(AI 호출은 트랜잭션 밖에서 한다)
     public SavedAnswer saveAnswer(Long userId, Long reviewId, Long findingId, String content) {
         lockFinding(findingId);
         ReviewFinding finding = getAnswerableFinding(userId, reviewId, findingId);
-        boolean firstAnswer = messageRepository.countByFindingIdAndRole(findingId, ReviewMessageRole.USER) == 0;
 
         ReviewMessage answer = messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.USER, content));
         finding.markAnswering();
 
-        FollowUpInput followUpInput = firstAnswer ? toFollowUpInput(finding, content) : null;
+        List<ReviewMessage> messages = messageRepository.findByFindingIdInOrderByIdAsc(List.of(findingId));
+        FollowUpInput followUpInput = isClosed(messages) ? null : toFollowUpInput(finding, messages);
         return new SavedAnswer(ReviewMessageResponse.from(answer), finding.getStatus(), followUpInput);
     }
 
@@ -77,14 +80,19 @@ public class ReviewWriter {
     public FollowUpInput prepareFollowUp(Long userId, Long reviewId, Long findingId) {
         ReviewFinding finding = getAnswerableFinding(userId, reviewId, findingId);
         List<ReviewMessage> messages = messageRepository.findByFindingIdInOrderByIdAsc(List.of(findingId));
-        if (messages.size() != 1 || messages.get(0).getRole() != ReviewMessageRole.USER) {
+        if (messages.isEmpty() || isClosed(messages)
+                || messages.get(messages.size() - 1).getRole() != ReviewMessageRole.USER) {
             throw new ReviewException(ReviewErrorCode.FOLLOW_UP_UNAVAILABLE);
         }
-        return toFollowUpInput(finding, messages.get(0).getContent());
+        return toFollowUpInput(finding, messages);
+    }
+
+    private boolean isClosed(List<ReviewMessage> messages) {
+        return messages.stream().anyMatch(ReviewMessage::isAiClosing);
     }
 
     // 다듬기 재료를 모은다(쓰기 없음). 대화를 순서대로 보며 AI 후속 질문이 나오면 새 질문으로 넘기고,
-    // 사용자 답은 직전 질문에 붙인다. 답이 없는 질문은 뺀다
+    // 사용자 답은 직전 질문에 붙인다. 답이 없는 질문과 AI의 마무리 말은 뺀다
     @Transactional(readOnly = true)
     public RefineInput prepareRefine(Long userId, Long reviewId, Long findingId) {
         ReviewFinding finding = getAnswerableFinding(userId, reviewId, findingId);
@@ -94,7 +102,10 @@ public class ReviewWriter {
         String currentQuestion = finding.getQuestion();
         List<String> currentAnswers = new ArrayList<>();
         for (ReviewMessage message : messages) {
-            if (message.getRole() == ReviewMessageRole.AI) {
+            if (message.isAiClosing()) {
+                continue;
+            }
+            if (message.isAiQuestion()) {
                 addIfAnswered(questionAnswers, currentQuestion, currentAnswers);
                 currentQuestion = message.getContent();
                 currentAnswers = new ArrayList<>();
@@ -108,7 +119,7 @@ public class ReviewWriter {
             throw new ReviewException(ReviewErrorCode.ANSWER_REQUIRED);
         }
         Memo memo = finding.getReview().getMemo();
-        return new RefineInput(memo.getId(), finding.getSectionLabel(), finding.getAnchorText(), questionAnswers);
+        return new RefineInput(memo.getId(), memo.getContent(), finding.getSectionLabel(), finding.getAnchorText(), questionAnswers);
     }
 
     private void addIfAnswered(List<QuestionAnswers> questionAnswers, String question, List<String> answers) {
@@ -117,8 +128,9 @@ public class ReviewWriter {
         }
     }
 
-    // 질문을 만드는 몇 초 사이 카드를 반영했거나 검토가 끝났으면(종료·다시 검토) 답할 곳이 없으니 저장하지 않고 null
-    public ReviewMessageResponse saveAiMessage(Long findingId, String content) {
+    // 답을 판정하는 몇 초 사이 카드를 반영했거나 검토가 끝났으면(종료·다시 검토) 답할 곳이 없으니 저장하지 않고 null.
+    // 그사이 새 답이 왔거나 다른 요청이 먼저 저장했을 때(마지막 대화가 answerId가 아님)도 null
+    public ReviewMessageResponse saveAiMessage(Long findingId, Long answerId, String content) {
         lockFinding(findingId);
         ReviewFinding finding = findingRepository.findById(findingId)
                 .orElseThrow(() -> new ReviewException(ReviewErrorCode.FINDING_NOT_FOUND));
@@ -128,14 +140,18 @@ public class ReviewWriter {
         Memo memo = finding.getReview().getMemo();
         entityManager.refresh(memo);
         if (!finding.getReview().isActive() || finding.isApplied() || Boolean.TRUE.equals(memo.getIsDeleted())
-                || messageRepository.countByFindingIdAndRole(findingId, ReviewMessageRole.AI) != 0
-                || messageRepository.countByFindingIdAndRole(findingId, ReviewMessageRole.USER) != 1) {
+                || !isLastMessage(findingId, answerId)) {
             return null;
         }
         return ReviewMessageResponse.from(messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.AI, content)));
     }
 
-    // 짚은 문장 다음 줄에 반영 문장을 넣고 카드를 '반영됨'으로 바꾼다. 재임베딩 이벤트도 낸다.
+    private boolean isLastMessage(Long findingId, Long messageId) {
+        List<ReviewMessage> messages = messageRepository.findByFindingIdInOrderByIdAsc(List.of(findingId));
+        return !messages.isEmpty() && messages.get(messages.size() - 1).getId().equals(messageId);
+    }
+
+    // 다듬은 문장은 짚은 문장을 대신하고, 원문은 짚은 문장 다음 줄에 넣는다. 카드를 '반영됨'으로 바꾼다. 재임베딩 이벤트도 낸다.
     // 같은 카드를 두 번 반영하지 않도록 카드 행을, 같은 메모에 동시에 반영해도 본문이 덮어써지지 않도록 메모 행을 잠근다
     public ApplyResponse apply(Long userId, Long reviewId, Long findingId, ApplyType type, String text) {
         ReviewFinding finding = lockForEdit(userId, reviewId, findingId);
@@ -148,12 +164,19 @@ public class ReviewWriter {
             throw new ReviewException(ReviewErrorCode.ANSWER_REQUIRED);
         }
 
-        String appliedText = type == ApplyType.RAW ? rawAnswers(findingId) : text;
-        String newContent = AppliedTextInserter.insertAfterAnchorLine(memo.getContent(), finding.getSectionLabel(), finding.getAnchorText(), appliedText)
-                .orElseThrow(() -> new ReviewException(ReviewErrorCode.ANCHOR_NOT_FOUND));
+        if (type == ApplyType.RAW) {
+            String rawText = rawAnswers(findingId);
+            String newContent = AppliedTextInserter.insertAfterAnchorLine(memo.getContent(), finding.getSectionLabel(), finding.getAnchorText(), rawText)
+                    .orElseThrow(() -> new ReviewException(ReviewErrorCode.ANCHOR_NOT_FOUND));
+            finding.apply(rawText);
+            return updateContent(userId, finding, newContent);
+        }
 
-        finding.apply(appliedText);
-        return updateContent(userId, finding, newContent);
+        AppliedTextInserter.Replaced replaced = AppliedTextInserter
+                .replaceAnchor(memo.getContent(), finding.getSectionLabel(), finding.getAnchorText(), text)
+                .orElseThrow(() -> new ReviewException(ReviewErrorCode.ANCHOR_NOT_FOUND));
+        finding.applyReplacing(text, replaced.originalLine());
+        return updateContent(userId, finding, replaced.content());
     }
 
     public ApplyResponse undo(Long userId, Long reviewId, Long findingId) {
@@ -162,8 +185,13 @@ public class ReviewWriter {
             throw new ReviewException(ReviewErrorCode.UNDO_CONFLICT);
         }
         String content = finding.getReview().getMemo().getContent();
-        String restored = AppliedTextInserter.removeAfterAnchorLine(content, finding.getSectionLabel(),
+        // 원래 문장이 남아 있지 않은 카드: [원문 그대로 넣기]거나, 문장을 바꾸지 않고 아래에 넣던 때 반영한 카드
+        Optional<String> removed = finding.getReplacedText() == null
+                ? AppliedTextInserter.removeAfterAnchorLine(content, finding.getSectionLabel(),
                         finding.getAnchorText(), finding.getAppliedText())
+                : AppliedTextInserter.restoreAnchor(content, finding.getSectionLabel(), finding.getAnchorText(),
+                        finding.getAppliedText(), finding.getReplacedText());
+        String restored = removed
                 .orElseThrow(() -> new ReviewException(ReviewErrorCode.UNDO_CONFLICT));
         finding.undoApply();
         return updateContent(userId, finding, restored);
@@ -255,18 +283,23 @@ public class ReviewWriter {
         }
     }
 
-    private FollowUpInput toFollowUpInput(ReviewFinding finding, String answer) {
+    private FollowUpInput toFollowUpInput(ReviewFinding finding, List<ReviewMessage> messages) {
         Memo memo = finding.getReview().getMemo();
+        List<DialogueLine> dialogue = new ArrayList<>();
+        dialogue.add(new DialogueLine(ReviewMessageRole.AI, finding.getQuestion()));
+        messages.forEach(message -> dialogue.add(new DialogueLine(message.getRole(), message.getContent())));
+        long askedCount = messages.stream().filter(ReviewMessage::isAiQuestion).count();
         return new FollowUpInput(
                 memo.getId(),
+                messages.get(messages.size() - 1).getId(),
                 memo.getTitle(),
                 memo.getContent(),
                 finding.getSectionLabel(),
                 finding.getAnchorText(),
                 finding.getReason(),
                 finding.getEvidence(),
-                finding.getQuestion(),
-                answer
+                dialogue,
+                askedCount < reviewProperties.getMaxFollowUps()
         );
     }
 

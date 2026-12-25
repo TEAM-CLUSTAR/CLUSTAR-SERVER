@@ -137,9 +137,9 @@ public class ReviewController {
             summary = "답 보내기",
             description = """
                     빈틈 카드 입력창의 ↑ 버튼. 내 답을 저장하고 카드를 ANSWERING으로 바꿉니다.
-                    - 첫 답이면 AI가 후속 질문을 만들어 `aiMessage`로 함께 돌려줍니다(수 초 소요)
-                    - 두 번째 답부터는 `aiMessage.content`에 반영하기 안내가 옵니다(안내는 저장하지 않음)
-                    - 후속 질문 생성이 실패해도 답은 저장되고 `aiMessage`만 null로 옵니다. 이때 후속 질문 다시 시도를 사용하세요
+                    - AI가 답을 읽고 더 물을지, 요약하고 마무리할지 정해 `aiMessage`로 함께 돌려줍니다(수 초 소요). 질문은 카드당 최대 2번입니다
+                    - AI가 마무리한 뒤에 답을 더 보내면 `aiMessage.content`에 반영하기 안내가 옵니다(안내는 저장하지 않음)
+                    - AI가 실패해도 답은 저장되고 `aiMessage`만 null로 옵니다. 몇 번째 답이든 이때 후속 질문 다시 시도를 사용하세요
                     - 답은 1000자 이하, 이미 반영한 카드면 409
                     """
     )
@@ -155,7 +155,7 @@ public class ReviewController {
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
-    @Operation(summary = "후속 질문 다시 시도", description = "첫 답만 있고 후속 질문이 없을 때 호출합니다. 답은 다시 보내지 않습니다. 생성 실패 시 503입니다.")
+    @Operation(summary = "후속 질문 다시 시도", description = "마지막 답에 AI 답변이 없을 때 호출합니다(후속 질문 또는 마무리 말). 답은 다시 보내지 않습니다. 생성 실패 시 503입니다.")
     @PostMapping("/{reviewId}/findings/{findingId}/follow-up/retry")
     @BusinessExceptionDescription(SwaggerResponseDescription.RETRY_FOLLOW_UP)
     public ResponseEntity<ApiResponse<FollowUpResponse>> retryFollowUp(
@@ -166,7 +166,7 @@ public class ReviewController {
         return ResponseEntity.ok(ApiResponse.ok(findingService.retryFollowUp(userDetails.getUserId(), reviewId, findingId)));
     }
 
-    @Operation(summary = "반영 되돌리기", description = "반영한 문장만 제거하고 대화를 유지합니다. 편집기를 content로 교체하세요. 위치나 문장이 달라졌으면 409입니다.")
+    @Operation(summary = "반영 되돌리기", description = "반영한 문장을 빼고 원래 문장으로 되돌립니다. 대화는 유지합니다. 편집기를 content로 교체하세요. 위치나 문장이 달라졌으면 409입니다.")
     @PostMapping("/{reviewId}/findings/{findingId}/undo")
     @BusinessExceptionDescription(SwaggerResponseDescription.UNDO_FINDING)
     public ResponseEntity<ApiResponse<ApplyResponse>> undo(
@@ -181,7 +181,8 @@ public class ReviewController {
             summary = "문장 다듬기",
             description = """
                     카드 아래 [반영하기] 버튼. 지금까지 보낸 답만 재료로, 문서에 넣을 문장으로 다듬어 돌려줍니다.
-                    - `refinedText`: 질문마다 "라벨: 문장" 한 줄씩. 본문의 짚은 문장 아래 미리보기 편집창에 넣습니다
+                    - `refinedText`: 첫 줄은 짚은 문장을 **대신할** 문장(바꿀 것이 없으면 원래 문장 그대로), 둘째 줄부터는 그 아래에 붙을 "항목: 내용" 줄입니다. 문서의 말투를 따릅니다
+                    - `refinedText`가 **빈 문자열**이면 문서에 넣을 내용이 없는 답(모르겠다, 대신 정해 달라 등)입니다. 미리보기를 열지 말고 `aiMessage`만 보여주세요
                     - `rawText`: 내 답 원문. '원문 비교'에 보여줍니다
                     - 서버에 저장하지 않습니다. [취소]는 서버 호출 없이 화면만 닫으면 됩니다
                     - 답이 없으면 400, AI 실패 시 503([다시 시도] 표시. [원문 그대로 넣기]는 계속 가능)
@@ -202,9 +203,9 @@ public class ReviewController {
             summary = "문서에 반영",
             description = """
                     미리보기의 [문서에 반영](type=REFINED) / [원문 그대로 넣기](type=RAW) 버튼.
-                    짚은 문장이 있는 줄 바로 다음 줄에 문장을 넣고 카드를 APPLIED로 바꿉니다.
-                    - REFINED: `text`에 미리보기에서 고친 최종 문장을 보냅니다(비어 있으면 400)
-                    - RAW: `text` 없이 보내면 서버가 저장된 내 답을 그대로 넣습니다(다듬기가 실패했어도 가능)
+                    문장을 본문에 넣고 카드를 APPLIED로 바꿉니다.
+                    - REFINED: `text`에 미리보기에서 고친 최종 문장 전체를 보냅니다(비어 있으면 400). **첫 줄이 짚은 문장을 대신하고**, 나머지 줄은 그 아래에 들어갑니다
+                    - RAW: `text` 없이 보내면 서버가 저장된 내 답을 짚은 문장 아래에 그대로 넣습니다(다듬기가 실패했어도 가능)
                     - 응답의 `content`(반영 후 본문 전체)로 **편집기 내용을 반드시 바꿔 주세요.** 자동 저장이 옛 본문으로 덮어쓰면 반영 문장이 사라집니다
                     - 본문이 바뀌어 짚은 문장을 못 찾으면 409, 이미 반영한 카드면 409
                     """

@@ -50,6 +50,16 @@ class FindingDraftsTest {
     }
 
     @Test
+    @DisplayName("해결 방법을 묻는 질문은 생각을 묻는 질문으로 바꿔 담는다")
+    void rewritesSolutionQuestion() {
+        List<ValidFindingDraft> result = FindingDrafts.sanitize(CONTENT, List.of(
+                new FindingDraft("판단 기준", "", TARGET, "제목", "짚은 곳", "근거", "3학년은 어떻게 대처하시나요?")
+        ), 10);
+
+        assertThat(result).extracting(ValidFindingDraft::question).containsExactly("3학년은 어떻게 보시나요?");
+    }
+
+    @Test
     @DisplayName("같은 문장을 두 번 짚으면 먼저 나온 것만 남긴다")
     void dropsDuplicateAnchor() {
         List<ValidFindingDraft> result = FindingDrafts.sanitize(CONTENT, List.of(

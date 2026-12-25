@@ -214,7 +214,7 @@ class ReviewControllerTest {
     }
 
     @Test
-    @DisplayName("두 번째 답부터는 aiMessage에 안내를 내려준다")
+    @DisplayName("마무리된 뒤의 답이면 aiMessage에 안내를 내려준다")
     @WithMockCustomUser
     void answer_withoutFollowUp() throws Exception {
         when(findingService.answer(1L, 12L, 101L, "둘째 답")).thenReturn(new AnswerResponse(

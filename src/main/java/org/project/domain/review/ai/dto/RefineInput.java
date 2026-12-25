@@ -2,9 +2,10 @@ package org.project.domain.review.ai.dto;
 
 import java.util.List;
 
-// 다듬기 재료: 짚은 문장과 질문별 답(답한 질문만)
+// 다듬기 재료: 본문(앞뒤 내용 참고용), 짚은 문장, 질문별 답(답한 질문만)
 public record RefineInput(
         Long memoId,
+        String memoContent,
         String sectionLabel,
         String anchorText,
         List<QuestionAnswers> questionAnswers

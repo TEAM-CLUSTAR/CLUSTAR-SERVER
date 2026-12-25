@@ -42,7 +42,7 @@ public record ApplyResponse(
             @Schema(description = "반영 시 APPLIED, 되돌리면 ANSWERING")
             FindingStatus status,
 
-            @Schema(description = "본문에 넣은 문장. 검토 중 반영 블록 표시에 쓴다")
+            @Schema(description = "본문에 넣은 문장. 검토 중 반영 블록 표시에 쓴다. 다듬은 문장이면 첫 줄이 anchorText를 대신했으므로 본문에서 anchorText 대신 이 문장을 찾는다")
             String appliedText
     ) {
     }

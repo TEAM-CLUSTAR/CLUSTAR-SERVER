@@ -119,9 +119,9 @@ class ReviewWriterLockTest {
 
         AtomicReference<ReviewMessageResponse> saved = new AtomicReference<>();
         Throwable thrown = inOneRequest(() -> {
-            reviewWriter.saveAnswer(memo.getUser().getId(), review.getId(), findingId, "첫 답");
+            Long answerId = reviewWriter.saveAnswer(memo.getUser().getId(), review.getId(), findingId, "첫 답").answer().messageId();
             otherRequest(() -> findingRepository.findById(findingId).orElseThrow().apply("다른 탭에서 반영"));
-            saved.set(reviewWriter.saveAiMessage(findingId, "후속 질문?"));
+            saved.set(reviewWriter.saveAiMessage(findingId, answerId, "후속 질문?"));
         });
 
         assertThat(thrown).isNull();

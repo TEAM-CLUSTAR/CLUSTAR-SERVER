@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.project.domain.memo.entity.Memo;
 import org.project.domain.memo.repository.MemoRepository;
 import org.project.domain.memo.event.MemoTextUpdatedEvent;
+import org.project.domain.review.config.ReviewProperties;
+import org.project.domain.review.ai.dto.DialogueLine;
 import org.project.domain.review.ai.dto.QuestionAnswers;
 import org.project.domain.review.ai.dto.ResolvedGap;
 import org.project.domain.review.dto.request.ApplyType;
@@ -50,7 +52,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DataJpaTest
 @RecordApplicationEvents
 @ActiveProfiles("test")
-@Import({QuerydslTestConfig.class, ReviewWriter.class})
+@Import({QuerydslTestConfig.class, ReviewWriter.class, ReviewProperties.class})
 @DisplayName("ReviewWriter 테스트")
 class ReviewWriterTest {
 
@@ -176,38 +178,57 @@ class ReviewWriterTest {
             assertThat(saved.answer().content()).isEqualTo("1~2학년이 제일 많이 사서");
             assertThat(saved.status()).isEqualTo(FindingStatus.ANSWERING);
             assertThat(saved.followUpInput()).isNotNull();
-            assertThat(saved.followUpInput().question()).isEqualTo("질문");
-            assertThat(saved.followUpInput().answer()).isEqualTo("1~2학년이 제일 많이 사서");
+            assertThat(saved.followUpInput().answerId()).isEqualTo(saved.answer().messageId());
+            assertThat(saved.followUpInput().canAsk()).isTrue();
+            assertThat(saved.followUpInput().dialogue()).containsExactly(
+                    new DialogueLine(ReviewMessageRole.AI, "질문"),
+                    new DialogueLine(ReviewMessageRole.USER, "1~2학년이 제일 많이 사서"));
             assertThat(saved.followUpInput().memoContent()).isEqualTo("본문");
             assertThat(findingRepository.findById(finding.getId()).orElseThrow().getStatus()).isEqualTo(FindingStatus.ANSWERING);
         }
 
         @Test
-        @DisplayName("두 번째 답부터는 후속 질문 재료를 돌려주지 않는다")
-        void secondAnswer_hasNoFollowUpInput() {
+        @DisplayName("후속 질문에 답하면 대화 전체를 돌려주고, 두 번 물은 뒤에는 더 묻지 못하게 한다")
+        void laterAnswer_returnsWholeDialogueAndLimitsQuestions() {
             ReviewFinding finding = saveActiveFinding();
-            reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "첫 답");
+            answerAndReply(finding, "첫 답", "후속 질문?");
 
-            SavedAnswer saved = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "둘째 답");
+            SavedAnswer second = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "둘째 답");
+            reviewWriter.saveAiMessage(finding.getId(), second.answer().messageId(), "또 질문?");
+            SavedAnswer third = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "셋째 답");
 
-            assertThat(saved.followUpInput()).isNull();
-            assertThat(messageRepository.findByFindingIdInOrderByIdAsc(List.of(finding.getId())))
-                    .extracting(ReviewMessage::getContent).containsExactly("첫 답", "둘째 답");
+            assertThat(second.followUpInput().canAsk()).isTrue();
+            assertThat(second.followUpInput().dialogue()).extracting(DialogueLine::content)
+                    .containsExactly("질문", "첫 답", "후속 질문?", "둘째 답");
+            assertThat(third.followUpInput().canAsk()).isFalse();
         }
 
         @Test
-        @DisplayName("AI 후속 질문을 대화에 저장한다")
+        @DisplayName("AI가 마무리한 뒤의 답은 저장만 하고 판정 재료를 돌려주지 않는다")
+        void answerAfterClosing_hasNoFollowUpInput() {
+            ReviewFinding finding = saveActiveFinding();
+            answerAndReply(finding, "첫 답", "많이 사는 학년을 고르셨군요.");
+
+            SavedAnswer saved = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "덧붙인 답");
+
+            assertThat(saved.followUpInput()).isNull();
+            assertThatThrownBy(() -> reviewWriter.prepareFollowUp(userIdOf(finding), reviewIdOf(finding), finding.getId()))
+                    .extracting("errorCode").isEqualTo(ReviewErrorCode.FOLLOW_UP_UNAVAILABLE);
+        }
+
+        @Test
+        @DisplayName("AI 말을 대화에 저장한다. 이미 저장됐으면 같은 답에 또 저장하지 않고, 다시 시도도 막는다")
         void saveAiMessage() {
             ReviewFinding finding = saveActiveFinding();
-            reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "첫 답");
-            assertThat(reviewWriter.prepareFollowUp(userIdOf(finding), reviewIdOf(finding), finding.getId()).answer())
-                    .isEqualTo("첫 답");
+            Long answerId = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "첫 답").answer().messageId();
+            assertThat(reviewWriter.prepareFollowUp(userIdOf(finding), reviewIdOf(finding), finding.getId()).answerId())
+                    .isEqualTo(answerId);
 
-            ReviewMessageResponse message = reviewWriter.saveAiMessage(finding.getId(), "후속 질문?");
+            ReviewMessageResponse message = reviewWriter.saveAiMessage(finding.getId(), answerId, "후속 질문?");
 
             assertThat(message.role()).isEqualTo(ReviewMessageRole.AI);
             assertThat(message.content()).isEqualTo("후속 질문?");
-            assertThat(reviewWriter.saveAiMessage(finding.getId(), "늦은 질문?")).isNull();
+            assertThat(reviewWriter.saveAiMessage(finding.getId(), answerId, "늦은 질문?")).isNull();
             assertThatThrownBy(() -> reviewWriter.prepareFollowUp(userIdOf(finding), reviewIdOf(finding), finding.getId()))
                     .extracting("errorCode").isEqualTo(ReviewErrorCode.FOLLOW_UP_UNAVAILABLE);
             assertThat(messageRepository.findByFindingIdInOrderByIdAsc(List.of(finding.getId())))
@@ -215,12 +236,29 @@ class ReviewWriterTest {
         }
 
         @Test
+        @DisplayName("판정하는 사이 새 답이 왔으면 앞 답에 대한 AI 말은 저장하지 않는다")
+        void saveAiMessage_newerAnswer_returnsNull() {
+            ReviewFinding finding = saveActiveFinding();
+            Long firstId = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "첫 답").answer().messageId();
+            SavedAnswer second = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), "이어서 적은 답");
+
+            assertThat(reviewWriter.saveAiMessage(finding.getId(), firstId, "앞 답 질문?")).isNull();
+            assertThat(reviewWriter.saveAiMessage(finding.getId(), second.answer().messageId(), "둘 다 본 질문?")).isNotNull();
+        }
+
+        private void answerAndReply(ReviewFinding finding, String answer, String aiMessage) {
+            SavedAnswer saved = reviewWriter.saveAnswer(userIdOf(finding), reviewIdOf(finding), finding.getId(), answer);
+            reviewWriter.saveAiMessage(finding.getId(), saved.answer().messageId(), aiMessage);
+        }
+
+        @Test
         @DisplayName("질문을 기다리는 사이 카드를 반영했으면 질문을 저장하지 않고 null을 돌려준다")
         void saveAiMessage_appliedFinding_returnsNull() {
             ReviewFinding finding = saveActiveFinding();
+            Long answerId = messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.USER, "첫 답")).getId();
             finding.apply("반영한 문장");
 
-            ReviewMessageResponse message = reviewWriter.saveAiMessage(finding.getId(), "후속 질문?");
+            ReviewMessageResponse message = reviewWriter.saveAiMessage(finding.getId(), answerId, "후속 질문?");
 
             assertThat(message).isNull();
             assertThat(messageRepository.countByFindingIdAndRole(finding.getId(), ReviewMessageRole.AI)).isZero();
@@ -230,9 +268,10 @@ class ReviewWriterTest {
         @DisplayName("질문을 기다리는 사이 검토가 끝났으면(종료·다시 검토) 질문을 저장하지 않고 null을 돌려준다")
         void saveAiMessage_endedReview_returnsNull() {
             ReviewFinding finding = saveActiveFinding();
+            Long answerId = messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.USER, "첫 답")).getId();
             finding.getReview().end();
 
-            ReviewMessageResponse message = reviewWriter.saveAiMessage(finding.getId(), "후속 질문?");
+            ReviewMessageResponse message = reviewWriter.saveAiMessage(finding.getId(), answerId, "후속 질문?");
 
             assertThat(message).isNull();
             assertThat(messageRepository.countByFindingIdAndRole(finding.getId(), ReviewMessageRole.AI)).isZero();
@@ -341,6 +380,19 @@ class ReviewWriterTest {
         }
 
         @Test
+        @DisplayName("AI의 마무리 말은 질문이 아니므로, 그 뒤에 덧붙인 답은 직전 질문에 묶는다")
+        void closingMessageIsNotQuestion() {
+            ReviewFinding finding = saveActiveFinding();
+            messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.USER, "첫 답"));
+            messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.AI, "그런 기준이군요."));
+            messageRepository.save(ReviewMessage.of(finding, ReviewMessageRole.USER, "덧붙인 답"));
+
+            RefineInput input = reviewWriter.prepareRefine(userIdOf(finding), reviewIdOf(finding), finding.getId());
+
+            assertThat(input.questionAnswers()).containsExactly(new QuestionAnswers("질문", List.of("첫 답", "덧붙인 답")));
+        }
+
+        @Test
         @DisplayName("답이 하나도 없으면 ANSWER_REQUIRED")
         void noAnswers_throws() {
             ReviewFinding finding = saveActiveFinding();
@@ -365,19 +417,20 @@ class ReviewWriterTest {
         private ApplicationEvents events;
 
         @Test
-        @DisplayName("다듬은 문장을 짚은 문장 다음 줄에 넣고, 카드를 반영됨으로 바꾸고, 재임베딩 이벤트를 낸다")
-        void refined_insertsIntoMemoAndMarksApplied() {
+        @DisplayName("다듬은 문장의 첫 줄로 짚은 문장을 바꾸고 나머지는 그 아래에 넣고, 카드를 반영됨으로 바꾸고, 재임베딩 이벤트를 낸다")
+        void refined_replacesAnchorAndMarksApplied() {
             ReviewFinding finding = saveFindingInMemo(CONTENT);
             answer(finding);
+            String refined = "기초 전공책이 필요한 1~2학년을 주 사용자로 한다.\n선정 기준: 1~2학년이 많이 사기 때문이다.";
 
             ApplyResponse response = reviewWriter.apply(userIdOf(finding), reviewIdOf(finding), finding.getId(),
-                    ApplyType.REFINED, "선정 기준: 1~2학년이 많이 사기 때문이다.");
+                    ApplyType.REFINED, refined);
 
-            String expected = "2. 타깃\n" + ANCHOR + "\n선정 기준: 1~2학년이 많이 사기 때문이다.\n판매자는 졸업 예정자와 3~4학년이다.";
+            String expected = "2. 타깃\n" + refined + "\n판매자는 졸업 예정자와 3~4학년이다.";
             assertThat(response.content()).isEqualTo(expected);
             assertThat(memoRepository.findById(response.memoId()).orElseThrow().getContent()).isEqualTo(expected);
             assertThat(response.finding().status()).isEqualTo(FindingStatus.APPLIED);
-            assertThat(response.finding().appliedText()).isEqualTo("선정 기준: 1~2학년이 많이 사기 때문이다.");
+            assertThat(response.finding().appliedText()).isEqualTo(refined);
             assertThat(findingRepository.findById(finding.getId()).orElseThrow().isApplied()).isTrue();
             assertThat(events.stream(MemoTextUpdatedEvent.class))
                     .containsExactly(new MemoTextUpdatedEvent(response.memoId(), userIdOf(finding)));
@@ -410,17 +463,17 @@ class ReviewWriterTest {
         }
 
         @Test
-        @DisplayName("같은 문장이 다른 장에도 있으면 카드의 소제목(2. 타깃) 아래 문장 다음 줄에 넣는다")
-        void duplicatedSentence_insertsInFindingSection() {
+        @DisplayName("같은 문장이 다른 장에도 있으면 카드의 소제목(2. 타깃) 아래 문장을 바꾼다")
+        void duplicatedSentence_replacesInFindingSection() {
             String content = "1. 배경\n" + ANCHOR + "\n2. 타깃\n" + ANCHOR + "\n판매자는 졸업 예정자와 3~4학년이다.";
             ReviewFinding finding = saveFindingInMemo(content);
             answer(finding);
 
             ApplyResponse response = reviewWriter.apply(userIdOf(finding), reviewIdOf(finding), finding.getId(),
-                    ApplyType.REFINED, "추가 문장");
+                    ApplyType.REFINED, "고친 문장\n추가 문장");
 
             assertThat(response.content()).isEqualTo(
-                    "1. 배경\n" + ANCHOR + "\n2. 타깃\n" + ANCHOR + "\n추가 문장\n판매자는 졸업 예정자와 3~4학년이다.");
+                    "1. 배경\n" + ANCHOR + "\n2. 타깃\n고친 문장\n추가 문장\n판매자는 졸업 예정자와 3~4학년이다.");
         }
 
         @Test
@@ -484,6 +537,32 @@ class ReviewWriterTest {
             assertThat(reviewWriter.prepareRefine(userId, reviewId, finding.getId()).rawText()).isEqualTo("내 답");
             assertThatThrownBy(() -> reviewWriter.undo(userId, reviewId, finding.getId()))
                     .extracting("errorCode").isEqualTo(ReviewErrorCode.UNDO_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("예전에 짚은 문장 아래에 넣기만 한 카드(replacedText 없음)도 되돌린다")
+        void undoLegacyInsertedCard() {
+            String inserted = "선정 기준: 많이 사기 때문이다.";
+            ReviewFinding finding = saveFindingInMemo(CONTENT.replace(ANCHOR, ANCHOR + "\n" + inserted));
+            answer(finding);
+            finding.apply(inserted);
+
+            assertThat(reviewWriter.undo(userIdOf(finding), reviewIdOf(finding), finding.getId()).content()).isEqualTo(CONTENT);
+        }
+
+        @Test
+        @DisplayName("다듬은 문장으로 바꾼 뒤 그 문장을 고쳤으면 되돌리지 않는다")
+        void undoRejectsEditedReplacement() {
+            ReviewFinding finding = saveFindingInMemo(CONTENT);
+            answer(finding);
+            ApplyResponse applied = reviewWriter.apply(userIdOf(finding), reviewIdOf(finding), finding.getId(),
+                    ApplyType.REFINED, "고친 문장이다.\n이유: 많이 산다.");
+            Memo memo = finding.getReview().getMemo();
+            memo.update(memo.getTitle(), applied.content().replace("고친 문장이다.", "또 고친 말이다."));
+
+            assertThatThrownBy(() -> reviewWriter.undo(userIdOf(finding), reviewIdOf(finding), finding.getId()))
+                    .extracting("errorCode").isEqualTo(ReviewErrorCode.UNDO_CONFLICT);
+            assertThat(finding.isApplied()).isTrue();
         }
 
         @Test

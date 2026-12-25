@@ -11,7 +11,7 @@ public record ReviewMessageResponse(
         @Schema(description = "대화 ID. 저장하지 않는 안내는 null", nullable = true)
         Long messageId,
 
-        @Schema(description = "USER: 사용자의 답 / AI: AI 후속 질문 또는 안내")
+        @Schema(description = "USER: 사용자의 답 / AI: AI 후속 질문, 마무리 말 또는 안내")
         ReviewMessageRole role,
 
         @Schema(description = "내용")

@@ -4,12 +4,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.project.domain.review.ai.ReviewAiClient;
+import org.project.domain.review.ai.dto.DialogueLine;
+import org.project.domain.review.ai.dto.FollowUpAction;
 import org.project.domain.review.ai.dto.FollowUpInput;
+import org.project.domain.review.ai.dto.FollowUpResult;
 import org.project.domain.review.ai.dto.QuestionAnswers;
 import org.project.domain.review.ai.dto.RefineInput;
 import org.project.domain.review.dto.request.ApplyType;
@@ -32,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -58,13 +63,13 @@ class ReviewFindingServiceImplTest {
     class Answer {
 
         @Test
-        @DisplayName("첫 답이면 AI 후속 질문을 만들어 저장하고 함께 돌려준다")
+        @DisplayName("더 물을 것이 있으면 AI 후속 질문을 저장하고 함께 돌려준다")
         void firstAnswer_returnsFollowUpQuestion() {
             FollowUpInput input = followUpInput("1~2학년이 많이 사서");
             when(reviewWriter.saveAnswer(USER_ID, REVIEW_ID, FINDING_ID, "1~2학년이 많이 사서"))
                     .thenReturn(new SavedAnswer(message(501L, ReviewMessageRole.USER, "1~2학년이 많이 사서"), FindingStatus.ANSWERING, input));
-            when(reviewAiClient.followUp(input)).thenReturn("그 기준으로 보면 어떤 위치에 있나요?");
-            when(reviewWriter.saveAiMessage(FINDING_ID, "그 기준으로 보면 어떤 위치에 있나요?"))
+            when(reviewAiClient.followUp(input)).thenReturn(ask("그 기준으로 보면 어떤 위치에 있나요?"));
+            when(reviewWriter.saveAiMessage(FINDING_ID, 501L, "그 기준으로 보면 어떤 위치에 있나요?"))
                     .thenReturn(message(502L, ReviewMessageRole.AI, "그 기준으로 보면 어떤 위치에 있나요?"));
 
             AnswerResponse response = findingService.answer(USER_ID, REVIEW_ID, FINDING_ID, "1~2학년이 많이 사서");
@@ -76,11 +81,40 @@ class ReviewFindingServiceImplTest {
         }
 
         @Test
+        @DisplayName("충분히 설명한 답이면 묻지 않고, 요약에 [반영하기] 안내를 붙여 저장한다")
+        void enoughAnswer_savesSummaryWithGuide() {
+            String saved = answerAndCaptureSavedMessage(new FollowUpResult("", FollowUpAction.CLOSE_SUMMARY, "많이 사는 학년을 고르셨군요."));
+
+            assertThat(saved).startsWith("많이 사는 학년을 고르셨군요.\n").contains("[반영하기]").doesNotContain("?");
+        }
+
+        @Test
+        @DisplayName("모르겠다는 답이면 묻지 않고, 나중에 적어도 된다고 안내한다")
+        void tiredAnswer_savesGentleClosing() {
+            String saved = answerAndCaptureSavedMessage(new FollowUpResult("", FollowUpAction.CLOSE_GENTLY, "아직 미정이군요."));
+
+            assertThat(saved).startsWith("아직 미정이군요.\n").contains("이어서 적어").doesNotContain("?", "[반영하기]");
+        }
+
+        private String answerAndCaptureSavedMessage(FollowUpResult result) {
+            FollowUpInput input = followUpInput("답");
+            when(reviewWriter.saveAnswer(USER_ID, REVIEW_ID, FINDING_ID, "답"))
+                    .thenReturn(new SavedAnswer(message(501L, ReviewMessageRole.USER, "답"), FindingStatus.ANSWERING, input));
+            when(reviewAiClient.followUp(input)).thenReturn(result);
+
+            findingService.answer(USER_ID, REVIEW_ID, FINDING_ID, "답");
+
+            ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+            verify(reviewWriter).saveAiMessage(eq(FINDING_ID), eq(501L), content.capture());
+            return content.getValue();
+        }
+
+        @Test
         void retryUsesStoredAnswerAndReturnsQuestion() {
             FollowUpInput input = followUpInput("첫 답");
             when(reviewWriter.prepareFollowUp(USER_ID, REVIEW_ID, FINDING_ID)).thenReturn(input);
-            when(reviewAiClient.followUp(input)).thenReturn("왜인가요?");
-            when(reviewWriter.saveAiMessage(FINDING_ID, "왜인가요?"))
+            when(reviewAiClient.followUp(input)).thenReturn(ask("왜인가요?"));
+            when(reviewWriter.saveAiMessage(FINDING_ID, 501L, "왜인가요?"))
                     .thenReturn(message(502L, ReviewMessageRole.AI, "왜인가요?"));
 
             assertThat(findingService.retryFollowUp(USER_ID, REVIEW_ID, FINDING_ID).aiMessage().messageId()).isEqualTo(502L);
@@ -95,12 +129,12 @@ class ReviewFindingServiceImplTest {
 
             assertThatThrownBy(() -> findingService.retryFollowUp(USER_ID, REVIEW_ID, FINDING_ID))
                     .extracting("errorCode").isEqualTo(ReviewErrorCode.REVIEW_AI_FAILED);
-            verify(reviewWriter, never()).saveAiMessage(anyLong(), any());
+            verify(reviewWriter, never()).saveAiMessage(anyLong(), anyLong(), any());
         }
 
         @Test
-        @DisplayName("두 번째 답부터는 AI를 부르지 않고 반영 안내를 돌려준다")
-        void laterAnswer_noAiCall() {
+        @DisplayName("이미 마무리된 대화에 답하면 AI를 부르지 않고 반영 안내를 돌려준다")
+        void answerAfterClosing_noAiCall() {
             when(reviewWriter.saveAnswer(USER_ID, REVIEW_ID, FINDING_ID, "둘째 답"))
                     .thenReturn(new SavedAnswer(message(503L, ReviewMessageRole.USER, "둘째 답"), FindingStatus.ANSWERING, null));
 
@@ -123,7 +157,7 @@ class ReviewFindingServiceImplTest {
 
             assertThat(response.answer().messageId()).isEqualTo(501L);
             assertThat(response.aiMessage()).isNull();
-            verify(reviewWriter, never()).saveAiMessage(anyLong(), anyString());
+            verify(reviewWriter, never()).saveAiMessage(anyLong(), anyLong(), anyString());
         }
 
         @Test
@@ -132,8 +166,8 @@ class ReviewFindingServiceImplTest {
             FollowUpInput input = followUpInput("첫 답");
             when(reviewWriter.saveAnswer(USER_ID, REVIEW_ID, FINDING_ID, "첫 답"))
                     .thenReturn(new SavedAnswer(message(501L, ReviewMessageRole.USER, "첫 답"), FindingStatus.ANSWERING, input));
-            when(reviewAiClient.followUp(input)).thenReturn("후속 질문?");
-            when(reviewWriter.saveAiMessage(FINDING_ID, "후속 질문?")).thenThrow(new IllegalStateException("DB 연결 끊김"));
+            when(reviewAiClient.followUp(input)).thenReturn(ask("후속 질문?"));
+            when(reviewWriter.saveAiMessage(FINDING_ID, 501L, "후속 질문?")).thenThrow(new IllegalStateException("DB 연결 끊김"));
 
             AnswerResponse response = findingService.answer(USER_ID, REVIEW_ID, FINDING_ID, "첫 답");
 
@@ -165,7 +199,7 @@ class ReviewFindingServiceImplTest {
         @Test
         @DisplayName("저장된 답으로 다듬은 문장과 내 답 원문을 돌려준다")
         void returnsRefinedAndRawText() {
-            RefineInput input = new RefineInput(3L, "2. 타깃", "짚은 문장", List.of(
+            RefineInput input = new RefineInput(3L, "본문", "2. 타깃", "짚은 문장", List.of(
                     new QuestionAnswers("첫 질문", List.of("음 1~2학년이 많이 사서"))));
             when(reviewWriter.prepareRefine(USER_ID, REVIEW_ID, FINDING_ID)).thenReturn(input);
             when(reviewAiClient.refine(input)).thenReturn("선정 기준: 1~2학년이 많이 사기 때문이다.");
@@ -179,9 +213,24 @@ class ReviewFindingServiceImplTest {
         }
 
         @Test
+        @DisplayName("문서에 넣을 내용이 없으면 빈 문장과 함께 이유나 기준을 적어 달라고 안내한다")
+        void nothingToApply_guides() {
+            RefineInput input = new RefineInput(3L, "본문", "2. 타깃", "짚은 문장", List.of(
+                    new QuestionAnswers("첫 질문", List.of("그건 네가 정해 줘"))));
+            when(reviewWriter.prepareRefine(USER_ID, REVIEW_ID, FINDING_ID)).thenReturn(input);
+            when(reviewAiClient.refine(input)).thenReturn("");
+
+            RefineResponse response = findingService.refine(USER_ID, REVIEW_ID, FINDING_ID);
+
+            assertThat(response.refinedText()).isEmpty();
+            assertThat(response.rawText()).isEqualTo("그건 네가 정해 줘");
+            assertThat(response.aiMessage().content()).startsWith("아직 문서에 넣을 내용이 없어요.");
+        }
+
+        @Test
         @DisplayName("AI가 실패하면 REVIEW_AI_FAILED를 그대로 던진다(프론트가 다시 시도 표시)")
         void aiFails_throws() {
-            RefineInput input = new RefineInput(3L, "2. 타깃", "짚은 문장", List.of(
+            RefineInput input = new RefineInput(3L, "본문", "2. 타깃", "짚은 문장", List.of(
                     new QuestionAnswers("첫 질문", List.of("답"))));
             when(reviewWriter.prepareRefine(USER_ID, REVIEW_ID, FINDING_ID)).thenReturn(input);
             when(reviewAiClient.refine(input)).thenThrow(new ReviewException(ReviewErrorCode.REVIEW_AI_FAILED));
@@ -229,7 +278,12 @@ class ReviewFindingServiceImplTest {
     }
 
     private FollowUpInput followUpInput(String answer) {
-        return new FollowUpInput(3L, "제목", "본문", "2. 타깃", "짚은 문장", "짚은 곳", "근거", "첫 질문", answer);
+        return new FollowUpInput(3L, 501L, "제목", "본문", "2. 타깃", "짚은 문장", "짚은 곳", "근거",
+                List.of(new DialogueLine(ReviewMessageRole.AI, "첫 질문"), new DialogueLine(ReviewMessageRole.USER, answer)), true);
+    }
+
+    private FollowUpResult ask(String question) {
+        return new FollowUpResult("", FollowUpAction.ASK_FOLLOWUP, question);
     }
 
     private ReviewMessageResponse message(Long id, ReviewMessageRole role, String content) {
