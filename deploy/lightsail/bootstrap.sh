@@ -24,6 +24,7 @@ if [[ ! -e $root/infra.env ]]; then
     "$site" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > "$root/infra.env"
 fi
 
+sudo -n bash "$source_dir/install-logs.sh"
 install -m 0644 "$source_dir/Caddyfile" "$root/caddy/Caddyfile"
 install -m 0755 "$source_dir/init-db.sh" "$root/postgres-init/10-clustar.sh"
 install -m 0644 "$source_dir/compose.yaml" "$root/compose.yaml"

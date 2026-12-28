@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+cd /var/log/clustar
+# Expire the whole UTC hour when its oldest entry reaches 30 days.
+cutoff=$(date -u -d '30 days ago' +%Y%m%d%H)
+shopt -s nullglob
+for file in clustar-{caddy,grafana}-*.log; do
+  [[ $file =~ ^clustar-(caddy|grafana)-([0-9]{10})\.log$ ]] || continue
+  hour=${BASH_REMATCH[2]}
+  if [[ $hour < $cutoff || $hour == "$cutoff" ]]; then
+    rm -- "$file"
+  fi
+done

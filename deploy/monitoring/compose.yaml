@@ -12,6 +12,13 @@ services:
       - prometheus_data:/prometheus
     networks: [monitoring, clustar]
   grafana:
+    logging:
+      driver: syslog
+      options:
+        syslog-address: unixgram:///var/log/clustar/syslog.sock
+        syslog-format: rfc5424micro
+        tag: clustar-grafana
+        cache-disabled: "true"
     image: grafana/grafana:12.1.1
     restart: unless-stopped
     environment:
