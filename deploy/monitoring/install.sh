@@ -7,6 +7,10 @@ root=/opt/clustar-monitoring
 sudo -n install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" "$root"
 exec 9>/opt/clustar/deploy.lock
 flock -n 9 || { echo 'An application deployment is running' >&2; exit 1; }
+sudo -n test -S /var/log/clustar/syslog.sock || {
+  echo 'Run deploy/lightsail/install-logs.sh as root before installing Grafana.' >&2
+  exit 1
+}
 if [[ -e /opt/clustar/caddy-recovery-required ]]; then
   echo 'Resolve the Caddy recovery marker before installing monitoring' >&2
   exit 1

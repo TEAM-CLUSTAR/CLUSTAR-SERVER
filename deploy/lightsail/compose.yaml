@@ -49,6 +49,13 @@ services:
       retries: 12
 
   caddy:
+    logging:
+      driver: syslog
+      options:
+        syslog-address: unixgram:///var/log/clustar/syslog.sock
+        syslog-format: rfc5424micro
+        tag: clustar-caddy
+        cache-disabled: "true"
     image: caddy:2-alpine
     restart: unless-stopped
     environment:

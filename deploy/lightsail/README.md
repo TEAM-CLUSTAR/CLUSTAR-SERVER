@@ -11,6 +11,15 @@ Lightsail 한 대에서 Caddy, PostgreSQL 16 + pgvector, Redis를 계속 실행�
 
 앱 배포 작업은 앱 슬롯만 교체합니다. Caddy 기본 설정, PostgreSQL 또는 Redis 이미지 변경은 서버에서 따로 적용합니다. `init-db.sh`는 새 PostgreSQL 볼륨을 처음 열 때 실행됩니다.
 
+## 접속 IP가 포함되는 로그
+
+Ubuntu에서 `bootstrap.sh`가 `install-logs.sh`를 실행합니다. 기본 imuxsock 모듈을 쓰는 rsyslog와 실행 중인 cron이 필요합니다. 기존 서버에서는 Lightsail 배포 파일을 함께 복사하고 `sudo bash install-logs.sh`를 먼저 실행합니다. 일반 앱 배포는 Caddy와 Grafana를 재생성하지 않습니다.
+
+- Caddy와 Grafana의 표준 출력 및 오류를 전용 소켓으로 전달합니다. Docker 로그 캐시는 꺼져 있으므로 `docker logs` 대신 `sudo ls -lt /var/log/clustar/`로 파일을 확인합니다. 로그 원문에는 접속 정보가 있으므로 공유하지 않습니다.
+- UTC 기준 한 시간 단위로 파일을 나눕니다. 매시 정각과 부팅 시 `/etc/cron.d/clustar-logs`가 파일 시작 시각이 30일 지난 로그를 정리합니다. 정상 실행 시 개별 기록의 보관 기간은 약 29일 23시간에서 30일입니다. 서버가 중단된 동안 만료된 기록은 재부팅 시 정리합니다.
+- 점검 시 `systemctl is-active cron rsyslog`, `sudo test -S /var/log/clustar/syslog.sock`와 최신 파일의 갱신 시각을 확인합니다. 설치 전 json-file 방식의 컨테이너는 재생성 시 이전 로그가 사라지므로 필요한 최근 기록만 먼저 이관합니다.
+- 이 정책은 서비스 접속 로그에 적용됩니다. 호스트 SSH 인증 기록, 외부 서비스 및 스냅샷은 별도 관리 대상입니다.
+
 ## GitHub Secrets
 
 | 작업 | 이름 | 값 |
